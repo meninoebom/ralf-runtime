@@ -97,9 +97,10 @@ export class Runtime {
     const meta = this.dancerMeta.get(dancerId);
     if (!dancer || !sense) return;
 
-    // Sense -> Smooth pipeline
+    // Sense -> Smooth pipeline. Smoothing is on by default (non-negotiable with
+    // real sensor data); only an explicit `settings.smoothing: false` disables it.
     let value = sense.update(quality, raw);
-    if (smoother && this.scene.settings) {
+    if (smoother && (this.scene.settings?.smoothing ?? true)) {
       value = smoother.filter(quality, value);
     }
     dancer.qualities[quality] = value;
@@ -507,9 +508,10 @@ export class Runtime {
   private initDancers(scene: SceneConfig) {
     const settings = scene.settings;
     const decay = settings?.adaptive_range_decay ?? 0.001;
-    // Only enable warm-up/min-range when scene provides settings
-    const warmup = settings ? 90 : 0;
-    const minRange = settings ? 0.05 : 0;
+    // Warm-up and min-range apply by default; opting out is explicit
+    // (settings.warmup_frames / settings.min_range), never by omitting settings.
+    const warmup = settings?.warmup_frames ?? 90;
+    const minRange = settings?.min_range ?? 0.05;
     const smoothMinCutoff = settings?.smoothing_min_cutoff ?? 1.0;
     const smoothBeta = settings?.smoothing_beta ?? 0.007;
 

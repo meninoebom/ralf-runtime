@@ -9,6 +9,9 @@ function makeScene(overrides: Partial<SceneConfig> = {}): SceneConfig {
     readings: [],
     intents: {},
     translator: { type: "osc", port: 12000 },
+    // Explicit raw pipeline for deterministic assertions. Production defaults
+    // are warm-up 90 / min-range 0.05 / smoothing on.
+    settings: { warmup_frames: 0, min_range: 0, smoothing: false },
     ...overrides,
   };
 }

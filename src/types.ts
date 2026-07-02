@@ -6,6 +6,9 @@ export interface SceneSettings {
   staleness_frames?: number;       // default 90
   smoothing_min_cutoff?: number;   // default 1.0
   smoothing_beta?: number;         // default 0.007
+  smoothing?: boolean;             // default true — explicit opt-out (tests/debugging only)
+  warmup_frames?: number;          // default 90 — AdaptiveRange warm-up (returns 0.5 while calibrating)
+  min_range?: number;              // default 0.05 — AdaptiveRange floor against range collapse
 }
 
 export interface SceneConfig {

@@ -34,6 +34,9 @@ const SettingsSchema = z
     staleness_frames: z.number().optional(),
     smoothing_min_cutoff: z.number().optional(),
     smoothing_beta: z.number().optional(),
+    smoothing: z.boolean().optional(),
+    warmup_frames: z.number().optional(),
+    min_range: z.number().optional(),
   })
   .strict();
 

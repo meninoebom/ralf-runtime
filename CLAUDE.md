@@ -1,6 +1,6 @@
 # Ralf Runtime Server
 
-The "brain" of Ralf — a TypeScript server that runs the 11 primitives at 30fps, processing dancer movement into sound responses.
+The "brain" of Ralf — a TypeScript server that runs the movement primitives at 30fps, processing dancer movement into sound responses. Nine primitive modules exist today; `accumulate.ts` and `gate.ts` are built and tested but not yet wired into the tick loop, and `delay`/`map`/`latch` are designed but unbuilt (post-Burn).
 
 See `../docs/architecture-v2-proposal.md` for the full system architecture and vocabulary.
 
@@ -18,15 +18,12 @@ src/
 │   ├── sense.ts          # Wraps AdaptiveRange per quality per dancer
 │   ├── smooth.ts         # One-euro filter: low latency during fast movement, strong smoothing during stillness
 │   ├── recognize.ts      # Gesture cooldown/deduplication (per-dancer instances)
-│   ├── accumulate.ts     # Windowed rate, total count, or duration tracking
-│   ├── combine.ts        # Weighted quality mix + gate → ReadingValue
+│   ├── accumulate.ts     # Windowed rate, total count, or duration tracking (NOT yet wired into the tick loop)
+│   ├── combine.ts        # Weighted quality mix + gate → ReadingValue (does its own inline gating)
 │   ├── draw.ts           # Weighted random selection from intent pool (deterministic in learning mode)
-│   ├── gate.ts           # Condition evaluation with hysteresis (Schmitt trigger)
+│   ├── gate.ts           # Standalone AND/OR condition evaluator (NOT yet wired; combine.ts gates inline)
 │   ├── act.ts            # Converts IntentOption → /ralf/act/trigger/* or /ralf/act/set/* OSC message
-│   ├── delay.ts          # Time-offsets a signal (post-Burn)
-│   ├── map.ts            # Transfer function / response curve (post-Burn)
-│   ├── latch.ts          # Sample-and-hold at event time (post-Burn)
-│   └── index.ts          # Barrel export
+│   └── index.ts          # Barrel export (delay/map/latch are designed but unbuilt, post-Burn)
 ├── transport/
 │   ├── osc-server.ts     # UDP OSC input/output with hand-rolled parser
 │   └── ws-server.ts      # WebSocket for Performance Console (state broadcast + commands)
@@ -67,6 +64,8 @@ Each dancer gets their own `Sense` (AdaptiveRange), `Smooth` (one-euro filter), 
 ### Smoothing pipeline
 The signal path is: raw quality -> Sense (AdaptiveRange) -> Smooth (one-euro filter) -> readings/gates/thresholds. Without smoothing, thresholds chatter and audio parameters zipper. This is non-negotiable with real sensor data.
 
+The pipeline (smoothing, 90-frame warm-up, 0.05 min-range floor) applies to every scene by default, whether or not it has a `settings` block. Opting out is explicit: `settings.smoothing: false`, `settings.warmup_frames: 0`, `settings.min_range: 0` (tests and debugging only). It used to be presence-gated on `settings`, which silently ran settings-less scenes raw — see `test/default-signal-pipeline.test.ts` for the regression guards.
+
 ### Gate hysteresis (Schmitt trigger)
 Gates use two thresholds: enter active at `threshold + band`, exit at `threshold - band`. Default band: 0.05. Without this, qualities hovering near a threshold produce rapid active/inactive toggling.
 
@@ -77,9 +76,8 @@ If no quality update arrives for a dancer for 90 frames (3 seconds), decay value
 Optional gate on readings that filters by direction of change. Computed as windowed linear regression slope over the reading's recent values. Config: `trajectory: { window: 10, above: 0.1 }` means "only activate when value is building (slope > 0.1)". `below: -0.1` detects releasing. Slope is exposed in state broadcasts (`reading.slope`) and shown in the console dashboard with ↑/↓/→ arrows. 90 tests cover trajectory gating.
 
 ### Relational qualities (crowd mode)
-When >1 non-virtual dancer is active, the runtime auto-creates a `_crowd` virtual dancer with three qualities:
-- **cohesion** (−1..1): mean-field velocity correlation, leave-one-out. Negative = deliberate anti-phase (counterpoint), not the absence of relationship.
-- **synchrony** (0..1): deprecated alias for `max(0, cohesion)`. Kept for one release so `crowd-demo.json` still works. Migrate scenes to `cohesion`.
+When >1 non-virtual dancer is active, the runtime auto-creates a `_crowd` virtual dancer with these relational qualities:
+- **cohesion** (−1..1): mean-field velocity correlation, leave-one-out. Negative = deliberate anti-phase (counterpoint), not the absence of relationship. (The old `synchrony` alias has been removed; scenes use `cohesion`.)
 - **dissent** (0..1): fraction of dancers whose correlation with the field is below −0.3. Anti-domination signal — how many bodies are pushing back.
 - **unison** (0..1): how tightly all dancers cluster in 13-D quality space. 1 = identical, 0 = maximally dispersed.
 - **fragmentation** (0..1): largest gap in sorted velocity projections. Detects the group splitting into sub-groups.
@@ -87,7 +85,7 @@ When >1 non-virtual dancer is active, the runtime auto-creates a `_crowd` virtua
 - **field_intensity** (0..1): mean velocity (room loudness). Validator-restricted — may not gate a reward action alone (monotonic; a dominator can raise it).
 - **convergence** (0..1, 0.5=steady): slope of `|cohesion|` over time. Above 0.5 = group coming into relation; below 0.5 = separating. Reuses `linearRegressionSlope` from `relational.ts`.
 - **contrast** (0..1): mean pairwise L2 distance, O(n²). Kept for backwards compat; `1 − unison` is the O(n) equivalent.
-- **aggregate_energy** (0..1): mean velocity for now; becomes `min` (shared floor) in step 5.
+- **aggregate_energy** (0..1): `min` velocity across dancers (shared floor — one dancer cannot raise it alone).
 
 Scene readings can target `_crowd` like any dancer. The `_crowd` dancer is deleted when ≤1 real dancer remains. Relational computation happens after staleness decay but before readings evaluation.
 
