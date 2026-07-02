@@ -67,6 +67,8 @@ Each dancer gets their own `Sense` (AdaptiveRange), `Smooth` (one-euro filter), 
 ### Smoothing pipeline
 The signal path is: raw quality -> Sense (AdaptiveRange) -> Smooth (one-euro filter) -> readings/gates/thresholds. Without smoothing, thresholds chatter and audio parameters zipper. This is non-negotiable with real sensor data.
 
+The pipeline (smoothing, 90-frame warm-up, 0.05 min-range floor) applies to every scene by default, whether or not it has a `settings` block. Opting out is explicit: `settings.smoothing: false`, `settings.warmup_frames: 0`, `settings.min_range: 0` (tests and debugging only). It used to be presence-gated on `settings`, which silently ran settings-less scenes raw — see `test/default-signal-pipeline.test.ts` for the regression guards.
+
 ### Gate hysteresis (Schmitt trigger)
 Gates use two thresholds: enter active at `threshold + band`, exit at `threshold - band`. Default band: 0.05. Without this, qualities hovering near a threshold produce rapid active/inactive toggling.
 
