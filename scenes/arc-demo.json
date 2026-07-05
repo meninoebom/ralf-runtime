@@ -25,6 +25,7 @@
       "mix": { "jerkiness": 0.6, "velocity": 0.4 },
       "gate": { "jerkiness": { "above": 0.4 } },
       "intents": ["unmute_perc"],
+      "on_exit": ["mute_perc"],
       "phases": ["build", "peak"]
     },
     {
@@ -38,7 +39,6 @@
       "mix": { "stillness": 0.5, "contraction": 0.5 },
       "gate": { "stillness": { "above": 0.4 } },
       "intents": ["soften"],
-      "on_exit": ["mute_perc"],
       "phases": ["breakdown", "resolve"]
     }
   ],
