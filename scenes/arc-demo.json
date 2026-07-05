@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "name": "arc-demo",
+  "dancers": [
+    { "id": "dancer1", "input": { "type": "mediapipe", "port": 6448 } }
+  ],
+  "readings": [
+    {
+      "id": "movement",
+      "mix": { "velocity": 0.6, "energy": 0.4 }
+    },
+    {
+      "id": "stillness",
+      "mix": { "stillness": 1.0 }
+    },
+    {
+      "id": "emergent-texture",
+      "mix": { "spatial_extent": 0.5, "verticality": 0.5 },
+      "gate": { "spatial_extent": { "above": 0.3 } },
+      "intents": ["unmute_texture"],
+      "phases": ["emerge", "build"]
+    },
+    {
+      "id": "driving-perc",
+      "mix": { "jerkiness": 0.6, "velocity": 0.4 },
+      "gate": { "jerkiness": { "above": 0.4 } },
+      "intents": ["unmute_perc"],
+      "phases": ["build", "peak"]
+    },
+    {
+      "id": "filter-ride",
+      "mix": { "velocity": 1.0 },
+      "intents": [{ "intent": "ride_filter", "mode": "continuous", "above": 0.0 }],
+      "phases": ["build", "peak"]
+    },
+    {
+      "id": "resolve-settle",
+      "mix": { "stillness": 0.5, "contraction": 0.5 },
+      "gate": { "stillness": { "above": 0.4 } },
+      "intents": ["soften"],
+      "on_exit": ["mute_perc"],
+      "phases": ["breakdown", "resolve"]
+    }
+  ],
+  "intents": {
+    "unmute_texture": [{ "action": "trigger/unmute_track", "args": { "track": "texture" }, "weight": 1 }],
+    "unmute_perc": [{ "action": "trigger/unmute_track", "args": { "track": "perc" }, "weight": 1 }],
+    "ride_filter": [{ "action": "set/filter_cutoff", "weight": 1 }],
+    "soften": [{ "action": "set/volume", "weight": 1 }],
+    "mute_perc": [{ "action": "trigger/mute_track", "args": { "track": "perc" }, "weight": 1 }]
+  },
+  "translator": { "type": "tonejs", "port": 3200 },
+  "arc": {
+    "engagement": { "reading": "movement", "window": 10 },
+    "on_complete": "hold",
+    "phases": [
+      {
+        "id": "await",
+        "exit_when": { "reading": "movement", "above": 0.15, "sustain": 1.0 },
+        "hint": "AWAIT — the piece belongs to the dancer, not the clock. No duration; begins on the first sustained movement."
+      },
+      {
+        "id": "emerge",
+        "duration": [20, 40],
+        "hint": "PLACEHOLDER duration — tune in rehearsal. First materials appear as the body finds the space."
+      },
+      {
+        "id": "build",
+        "duration": [30, 60],
+        "hint": "PLACEHOLDER duration — tune in rehearsal. Energy accrues; engagement stretches this phase toward its max."
+      },
+      {
+        "id": "peak",
+        "duration": [40, 90],
+        "exit_when": { "reading": "stillness", "above": 0.7, "sustain": 5 },
+        "hint": "PLACEHOLDER duration — tune in rehearsal. Sustained stillness (5s) jumps early to breakdown."
+      },
+      {
+        "id": "breakdown",
+        "duration": [20, 40],
+        "hint": "PLACEHOLDER duration — tune in rehearsal. The floor drops out; space opens."
+      },
+      {
+        "id": "resolve",
+        "duration": [30, 60],
+        "hint": "PLACEHOLDER duration — tune in rehearsal. Settles and holds (on_complete: hold) until the scene is reloaded."
+      }
+    ]
+  }
+}

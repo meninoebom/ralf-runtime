@@ -96,6 +96,30 @@ Scene readings can target `_crowd` like any dancer. The `_crowd` dancer is delet
 ### Learning mode
 Intent pools support `"deterministic": true` — highest weight always wins. For rehearsal. Switch to stochastic for performance.
 
+### Arc (temporal composition)
+An optional `arc` block turns a timeless scene into one with a journey: an ordered list of **phases** that gate which readings fire and broadcast phase changes to the translator. A scene has at most one arc. Scenes without an `arc` behave exactly as before. Concept lineage and the dance-tested behaviors this ports from Song Space: `../docs/research/song-space-learnings.md`. Reference example: `scenes/arc-demo.json`.
+
+**`arc` (on SceneConfig, optional)**
+- `phases`: `PhaseConfig[]` — ordered, at least one. Required.
+- `engagement`: `{ reading: string; window?: number }` — the reading whose rolling average modulates phase durations. `window` is in **seconds** (default `10`). Required.
+- `on_complete`: `"hold" | "loop"` — at the final phase, `"hold"` pins it and sets `complete=true`; `"loop"` restarts at phase 0 with a cleared engagement buffer. Default `"hold"`.
+
+**`PhaseConfig`**
+- `id`: string — unique within the arc. Required.
+- `duration`: `[min, max]` seconds — effective duration = `min + (max − min) × engagement` (engagement 0 → min, 1 → max). Absent = no timed exit. Optional.
+- `exit_when`: `{ reading, above?, below?, sustain }` — advances early when the reading stays in-band (all present `above`/`below` bounds hold) for `sustain` seconds. The sustain timer decays at 2× when the condition drops. At least one of `above`/`below` is required; `sustain` must be > 0. Optional.
+- `hint`: string — console display / author note. Optional.
+- An **AWAIT** phase is just `exit_when` with no `duration`: it holds indefinitely until its condition fires (e.g. the piece begins only when the dancer moves).
+
+**`ReadingConfig.phases`** (extension)
+- `phases`: `string[]` — arc phase ids this reading is live in. Absent = live in all phases (backward compatible). A reading fires intents only while its phase is live.
+
+**Values-always-computed rule.** Every reading's VALUE is computed every tick regardless of phase — this keeps AdaptiveRange calibration and smoothing warm, so a reading never re-enters its warm-up on phase entry. Phase gating applies only at the intent-firing stage. When a phase change deactivates a reading, it is treated as a falling edge: its `on_exit` intents fire once and edge state resets. Engagement and `exit_when` readings work as arc inputs even when not live in the current phase.
+
+**Phase broadcast.** On every phase change the runtime emits `/ralf/act/trigger/set_phase` with args `[phaseId, phaseIndex]`, and includes `ArcState` (`phaseId`, `phaseIndex`, `totalPhases`, `progress`, `engagement`, `held`, `complete`, `elapsed`, `effectiveDuration`) in the WS state broadcast (omitted for arc-less scenes). The tonejs reference translator logs `set_phase` and shows the current phase.
+
+**Console commands** (over the WS channel, server-authoritative): `arc/hold` toggles HOLD (pins the phase, suppressing both timed and conditional exits), `arc/skip` advances immediately (reason `manual`), `arc/reset` returns to phase 0 (and re-broadcasts `set_phase`). All are safe no-ops on an arc-less scene.
+
 ## Development Workflow
 
 Use judgment to plan appropriately for the task:

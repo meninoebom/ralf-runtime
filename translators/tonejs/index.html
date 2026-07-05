@@ -114,6 +114,10 @@
     <span class="scene-label" id="scene-name">—</span>
   </div>
   <div class="status-item">
+    <span>phase:</span>
+    <span class="scene-label" id="phase-name">—</span>
+  </div>
+  <div class="status-item">
     <span>transport:</span>
     <span id="transport-status">stopped</span>
   </div>
@@ -172,6 +176,8 @@ const SCENES = [
 let ws = null;
 let audioStarted = false;
 let currentScene = 0;
+let currentPhaseId = "—";   // arc phase, driven by /ralf/act/trigger/set_phase
+let currentPhaseIndex = -1;
 let stateInterval = null;
 
 // Current parameter values for UI
@@ -322,6 +328,15 @@ function handleAct(address, args) {
 
   const msgType = parts[0]; // "trigger" or "set"
   const action = parts.slice(1).join("/");
+
+  // set_phase breaks the readingValue-first convention: its args are
+  // [phaseId (string), phaseIndex (number)], not [readingValue, ...]. Handle it
+  // before the generic dispatch so the phase id is not swallowed as a value.
+  if (msgType === "trigger" && action === "set_phase") {
+    setPhase(String(args[0] ?? ""), typeof args[1] === "number" ? args[1] : 0);
+    return;
+  }
+
   const readingValue = typeof args[0] === "number" ? args[0] : 0;
   const extraArgs = args.slice(1);
 
@@ -330,6 +345,16 @@ function handleAct(address, args) {
   } else if (msgType === "trigger") {
     handleTrigger(action, readingValue, extraArgs);
   }
+}
+
+// Reference set_phase handling: the translator keys palette/material changes to the
+// arc phase inside its own tools. Here (the reference impl) we log it clearly and
+// surface the current phase in the UI.
+function setPhase(phaseId, phaseIndex) {
+  currentPhaseId = phaseId;
+  currentPhaseIndex = phaseIndex;
+  console.log(`[phase] → ${phaseId} [${phaseIndex}]`);
+  updateUI();
 }
 
 function handleSet(action, value, extraArgs) {
@@ -548,6 +573,10 @@ function updateUI() {
   const scene = SCENES[currentScene];
   document.getElementById("scene-name").textContent =
     scene ? `${currentScene}: ${scene.name}` : "—";
+
+  // Arc phase
+  document.getElementById("phase-name").textContent =
+    currentPhaseIndex >= 0 ? `${currentPhaseIndex}: ${currentPhaseId}` : "—";
 
   // Transport
   document.getElementById("transport-status").textContent =
