@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ralf — Tone.js Translator</title>
+<script src="https://cdn.jsdelivr.net/npm/tone@14.7.77/build/Tone.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: "SF Mono", "Fira Code", "Cascadia Code", monospace;
+    background: #0a0a0a; color: #ccc;
+    display: flex; flex-direction: column; align-items: center;
+    min-height: 100vh; padding: 24px;
+  }
+  h1 { font-size: 16px; font-weight: 600; color: #fff; margin-bottom: 2px; }
+  .subtitle { font-size: 11px; color: #555; margin-bottom: 20px; }
+
+  .top-bar {
+    display: flex; gap: 12px; align-items: center;
+    margin-bottom: 20px; flex-wrap: wrap; justify-content: center;
+  }
+  button {
+    font-family: inherit; font-size: 12px; padding: 8px 16px;
+    border: 1px solid #333; border-radius: 4px; cursor: pointer;
+    background: #1a1a1a; color: #ccc; transition: all 0.15s;
+  }
+  button:hover { background: #252525; border-color: #555; }
+  #start-btn { background: #1a3a1a; border-color: #2a5a2a; color: #5c5; font-weight: 600; }
+  #start-btn:hover { background: #254025; }
+  #start-btn.active { background: #3a1a1a; border-color: #5a2a2a; color: #c55; }
+
+  .status-row {
+    display: flex; gap: 20px; margin-bottom: 16px; font-size: 11px;
+    flex-wrap: wrap; justify-content: center;
+  }
+  .status-item { display: flex; gap: 6px; align-items: center; }
+  .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #333; display: inline-block;
+  }
+  .dot.connected { background: #4a4; }
+  .dot.disconnected { background: #a44; }
+  .dot.reconnecting { background: #aa4; animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: 0.3; } }
+
+  .panels {
+    display: grid; grid-template-columns: 1fr 1fr;
+    gap: 16px; width: 100%; max-width: 900px; margin-bottom: 16px;
+  }
+  @media (max-width: 700px) { .panels { grid-template-columns: 1fr; } }
+
+  .panel {
+    background: #111; border: 1px solid #222; border-radius: 6px;
+    padding: 12px; min-height: 120px;
+  }
+  .panel-title {
+    font-size: 10px; text-transform: uppercase; letter-spacing: 1px;
+    color: #555; margin-bottom: 10px;
+  }
+
+  .layers { display: flex; flex-wrap: wrap; gap: 6px; }
+  .layer {
+    padding: 4px 10px; border-radius: 3px; font-size: 11px;
+    background: #1a2a1a; border: 1px solid #2a4a2a; color: #5a5;
+  }
+  .layer.muted { background: #1a1a1a; border-color: #2a2a2a; color: #444; }
+
+  .param-row {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 6px; font-size: 11px;
+  }
+  .param-bar-bg {
+    width: 100px; height: 6px; background: #1a1a1a;
+    border-radius: 3px; overflow: hidden;
+  }
+  .param-bar {
+    height: 100%; background: #4a4; border-radius: 3px;
+    transition: width 0.1s;
+  }
+
+  .log {
+    font-size: 10px; line-height: 1.6; color: #666;
+    max-height: 200px; overflow-y: auto;
+  }
+  .log-entry { white-space: nowrap; }
+  .log-entry .addr { color: #7a7; }
+  .log-entry .args { color: #77a; }
+  .log-entry .ts { color: #444; }
+
+  .scene-label { font-size: 13px; color: #fff; font-weight: 600; }
+  .scene-desc { font-size: 11px; color: #555; margin-top: 2px; }
+</style>
+</head>
+<body>
+
+<h1>RALF Tone.js Translator</h1>
+<div class="subtitle">reference translator — movement to sound</div>
+
+<div class="top-bar">
+  <button id="start-btn" onclick="toggleAudio()">Start Audio</button>
+  <button onclick="reconnect()">Reconnect</button>
+  <input id="ws-url" type="text" value="ws://localhost:8765"
+    style="font-family:inherit;font-size:11px;background:#111;color:#888;border:1px solid #333;border-radius:4px;padding:6px 10px;width:200px;">
+</div>
+
+<div class="status-row">
+  <div class="status-item">
+    <span class="dot" id="ws-dot"></span>
+    <span id="ws-status">disconnected</span>
+  </div>
+  <div class="status-item">
+    <span>scene:</span>
+    <span class="scene-label" id="scene-name">—</span>
+  </div>
+  <div class="status-item">
+    <span>transport:</span>
+    <span id="transport-status">stopped</span>
+  </div>
+</div>
+
+<div class="panels">
+  <div class="panel">
+    <div class="panel-title">Layers</div>
+    <div class="layers" id="layers"></div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-title">Parameters</div>
+    <div id="params"></div>
+  </div>
+
+  <div class="panel" style="grid-column: 1 / -1;">
+    <div class="panel-title">Message Log</div>
+    <div class="log" id="log"></div>
+  </div>
+</div>
+
+<script>
+// ─── Configuration ────────────────────────────────────────────────────────────
+
+const SLEW_TIME = 0.08; // seconds for set/ parameter interpolation
+const STATE_INTERVAL = 1000; // ms between state reports
+const RECONNECT_DELAY = 2000;
+const MAX_LOG_ENTRIES = 30;
+
+// ─── Scene Presets ────────────────────────────────────────────────────────────
+
+const SCENES = [
+  {
+    name: "Ambient",
+    description: "pad + reverb, filter wide open, slow",
+    layers: { pad: true, bass: false, perc: false, texture: true },
+    params: { filter_cutoff: 0.9, volume: 0.6, reverb_wet: 0.6, delay_wet: 0.2 }
+  },
+  {
+    name: "Pulse",
+    description: "bass + percussion, tighter filter, rhythmic",
+    layers: { pad: false, bass: true, perc: true, texture: false },
+    params: { filter_cutoff: 0.45, volume: 0.7, reverb_wet: 0.2, delay_wet: 0.4 }
+  },
+  {
+    name: "Full",
+    description: "all layers, open filter, all sends active",
+    layers: { pad: true, bass: true, perc: true, texture: true },
+    params: { filter_cutoff: 0.85, volume: 0.8, reverb_wet: 0.4, delay_wet: 0.3 }
+  }
+];
+
+// ─── State ────────────────────────────────────────────────────────────────────
+
+let ws = null;
+let audioStarted = false;
+let currentScene = 0;
+let stateInterval = null;
+
+// Current parameter values for UI
+const paramState = { filter_cutoff: 0.9, volume: 0.6, reverb_wet: 0.6, delay_wet: 0.2 };
+
+// ─── Audio Engine ─────────────────────────────────────────────────────────────
+
+// Master chain
+const masterFilter = new Tone.Filter({ frequency: 6000, type: "lowpass", rolloff: -24 });
+const masterVol = new Tone.Volume(-6);
+masterFilter.connect(masterVol);
+masterVol.toDestination();
+
+// Send effects
+const reverb = new Tone.Reverb({ decay: 3.5, wet: 0.6, preDelay: 0.02 });
+reverb.connect(masterFilter);
+
+const delay = new Tone.FeedbackDelay({ delayTime: "8n", feedback: 0.35, wet: 0.2 });
+delay.connect(masterFilter);
+
+// ─── Layers ───────────────────────────────────────────────────────────────────
+
+// Pad — warm poly synth
+const padSynth = new Tone.PolySynth(Tone.Synth, {
+  oscillator: { type: "fatsawtooth", count: 3, spread: 30 },
+  envelope: { attack: 0.8, decay: 0.3, sustain: 0.7, release: 2.5 },
+  volume: -10
+});
+const padChannel = new Tone.Volume(0);
+padSynth.connect(padChannel);
+padChannel.connect(masterFilter);
+padChannel.connect(reverb);
+
+// Bass — mono synth
+const bassSynth = new Tone.MonoSynth({
+  oscillator: { type: "square" },
+  filter: { Q: 3, type: "lowpass", rolloff: -12 },
+  filterEnvelope: { attack: 0.06, decay: 0.3, sustain: 0.4, release: 0.5, baseFrequency: 80, octaves: 2.5 },
+  envelope: { attack: 0.01, decay: 0.2, sustain: 0.6, release: 0.4 },
+  volume: -8
+});
+const bassChannel = new Tone.Volume(0);
+bassSynth.connect(bassChannel);
+bassChannel.connect(masterFilter);
+
+// Percussion — membrane + noise
+const kick = new Tone.MembraneSynth({
+  pitchDecay: 0.05, octaves: 6, oscillator: { type: "sine" },
+  envelope: { attack: 0.001, decay: 0.3, sustain: 0, release: 0.3 },
+  volume: -4
+});
+const snare = new Tone.NoiseSynth({
+  noise: { type: "white" },
+  envelope: { attack: 0.001, decay: 0.15, sustain: 0, release: 0.1 },
+  volume: -12
+});
+const percChannel = new Tone.Volume(0);
+kick.connect(percChannel);
+snare.connect(percChannel);
+percChannel.connect(masterFilter);
+percChannel.connect(delay);
+
+// Texture — filtered noise
+const textureSynth = new Tone.Noise({ type: "pink", volume: -20 });
+const textureFilter = new Tone.AutoFilter({
+  frequency: 0.15, type: "sine", depth: 0.8, baseFrequency: 300, octaves: 3, filter: { type: "bandpass" }
+}).connect(masterFilter).connect(reverb);
+const textureChannel = new Tone.Volume(0);
+textureSynth.connect(textureFilter);
+textureFilter.connect(textureChannel);
+textureChannel.connect(masterFilter);
+
+// Layer registry
+const layers = {
+  pad:     { channel: padChannel, muted: false },
+  bass:    { channel: bassChannel, muted: true },
+  perc:    { channel: percChannel, muted: true },
+  texture: { channel: textureChannel, muted: false }
+};
+
+function muteLayer(name) {
+  const layer = layers[name];
+  if (!layer) return;
+  layer.muted = true;
+  layer.channel.volume.rampTo(-Infinity, SLEW_TIME);
+  updateUI();
+}
+
+function unmuteLayer(name, readingValue) {
+  const layer = layers[name];
+  if (!layer) return;
+  layer.muted = false;
+  // Reading value shapes the unmute volume: 0.5-1.0 maps to -12 to 0 dB
+  const vol = readingValue !== undefined ? -12 + readingValue * 12 : 0;
+  layer.channel.volume.rampTo(vol, SLEW_TIME);
+  updateUI();
+}
+
+// ─── Sequencing ───────────────────────────────────────────────────────────────
+
+// Pad — slow chord progression
+const padChords = [
+  ["C3", "Eb3", "G3", "Bb3"],
+  ["Ab2", "C3", "Eb3", "G3"],
+  ["F2", "Ab2", "C3", "Eb3"],
+  ["G2", "Bb2", "D3", "F3"]
+];
+let padChordIndex = 0;
+const padLoop = new Tone.Loop((time) => {
+  if (layers.pad.muted) return;
+  const chord = padChords[padChordIndex % padChords.length];
+  padSynth.triggerAttackRelease(chord, "2n", time, 0.3);
+  padChordIndex++;
+}, "1m");
+
+// Bass — simple pattern
+const bassNotes = ["C2", "C2", "Eb2", "G1", "Ab1", "Ab1", "G1", "F1"];
+let bassIndex = 0;
+const bassLoop = new Tone.Loop((time) => {
+  if (layers.bass.muted) return;
+  bassSynth.triggerAttackRelease(bassNotes[bassIndex % bassNotes.length], "8n", time);
+  bassIndex++;
+}, "4n");
+
+// Percussion — kick + snare pattern
+let percStep = 0;
+const percLoop = new Tone.Loop((time) => {
+  if (layers.perc.muted) return;
+  const step = percStep % 16;
+  // Kick on 1, 5, 9, 13 (four on floor-ish)
+  if (step % 4 === 0) kick.triggerAttackRelease("C1", "8n", time);
+  // Snare on 4, 12
+  if (step === 4 || step === 12) snare.triggerAttackRelease("8n", time);
+  percStep++;
+}, "16n");
+
+// Texture — just noise, always running when unmuted
+const textureLoop = new Tone.Loop((time) => {
+  // Texture is continuous noise — no note triggering needed
+}, "1m");
+
+// ─── Translator Logic ─────────────────────────────────────────────────────────
+
+function handleAct(address, args) {
+  // Parse: /ralf/act/trigger/action_name or /ralf/act/set/action_name
+  const parts = address.replace("/ralf/act/", "").split("/");
+  if (parts.length < 2) return;
+
+  const msgType = parts[0]; // "trigger" or "set"
+  const action = parts.slice(1).join("/");
+  const readingValue = typeof args[0] === "number" ? args[0] : 0;
+  const extraArgs = args.slice(1);
+
+  if (msgType === "set") {
+    handleSet(action, readingValue, extraArgs);
+  } else if (msgType === "trigger") {
+    handleTrigger(action, readingValue, extraArgs);
+  }
+}
+
+function handleSet(action, value, extraArgs) {
+  const now = Tone.now();
+
+  switch (action) {
+    case "filter_cutoff": {
+      // Map 0-1 to 200-8000 Hz (exponential feels more natural)
+      const freq = 200 * Math.pow(8000 / 200, value);
+      masterFilter.frequency.rampTo(freq, SLEW_TIME, now);
+      paramState.filter_cutoff = value;
+      break;
+    }
+    case "volume": {
+      // Map 0-1 to -40 to 0 dB
+      const db = -40 + value * 40;
+      masterVol.volume.rampTo(db, SLEW_TIME, now);
+      paramState.volume = value;
+      break;
+    }
+    case "reverb_wet": {
+      reverb.wet.rampTo(value, SLEW_TIME, now);
+      paramState.reverb_wet = value;
+      break;
+    }
+    case "delay_wet": {
+      delay.wet.rampTo(value, SLEW_TIME, now);
+      paramState.delay_wet = value;
+      break;
+    }
+    case "send_level": {
+      const sendName = extraArgs[0];
+      if (sendName === "reverb") {
+        reverb.wet.rampTo(value, SLEW_TIME, now);
+        paramState.reverb_wet = value;
+      } else if (sendName === "delay") {
+        delay.wet.rampTo(value, SLEW_TIME, now);
+        paramState.delay_wet = value;
+      }
+      break;
+    }
+  }
+  updateUI();
+}
+
+function handleTrigger(action, readingValue, extraArgs) {
+  switch (action) {
+    case "unmute_track": {
+      const trackName = extraArgs[0] || "pad";
+      unmuteLayer(String(trackName), readingValue);
+      break;
+    }
+    case "mute_track": {
+      const trackName = extraArgs[0] || "pad";
+      muteLayer(String(trackName));
+      break;
+    }
+    case "fire_next_scene": {
+      currentScene = (currentScene + 1) % SCENES.length;
+      applyScene(currentScene);
+      break;
+    }
+    case "fire_scene": {
+      const idx = typeof extraArgs[0] === "number" ? extraArgs[0] : 0;
+      currentScene = Math.max(0, Math.min(SCENES.length - 1, idx));
+      applyScene(currentScene);
+      break;
+    }
+    case "start_playing": {
+      if (Tone.Transport.state !== "started") {
+        Tone.Transport.start();
+        updateUI();
+      }
+      break;
+    }
+    case "stop_playing": {
+      if (Tone.Transport.state === "started") {
+        Tone.Transport.stop();
+        updateUI();
+      }
+      break;
+    }
+  }
+}
+
+function applyScene(index) {
+  const scene = SCENES[index];
+  if (!scene) return;
+
+  // Apply layer mute states
+  for (const [name, active] of Object.entries(scene.layers)) {
+    if (active) unmuteLayer(name); else muteLayer(name);
+  }
+
+  // Apply parameter targets
+  for (const [param, value] of Object.entries(scene.params)) {
+    handleSet(param, value, []);
+  }
+
+  updateUI();
+}
+
+// ─── WebSocket ────────────────────────────────────────────────────────────────
+
+let reconnectTimer = null;
+
+function connect() {
+  const url = document.getElementById("ws-url").value;
+  if (ws && ws.readyState <= 1) ws.close();
+
+  setConnectionStatus("reconnecting");
+  ws = new WebSocket(url);
+
+  ws.onopen = () => {
+    setConnectionStatus("connected");
+    clearTimeout(reconnectTimer);
+    // Start state reporting
+    clearInterval(stateInterval);
+    stateInterval = setInterval(sendState, STATE_INTERVAL);
+  };
+
+  ws.onmessage = (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      if (msg.type === "act" && msg.address) {
+        handleAct(msg.address, msg.args || []);
+        addLog(msg.address, msg.args || []);
+      } else if (msg.type === "ping") {
+        handlePing();
+      }
+    } catch (e) {
+      // ignore malformed
+    }
+  };
+
+  ws.onclose = () => {
+    setConnectionStatus("disconnected");
+    clearInterval(stateInterval);
+    reconnectTimer = setTimeout(connect, RECONNECT_DELAY);
+  };
+
+  ws.onerror = () => {
+    // onclose will fire after this
+  };
+}
+
+function reconnect() {
+  clearTimeout(reconnectTimer);
+  connect();
+}
+
+function sendState() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({
+    type: "state",
+    tempo: Tone.Transport.bpm.value,
+    playing: Tone.Transport.state === "started",
+    scene: currentScene
+  }));
+}
+
+function handlePing() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "pong", name: "tonejs" }));
+}
+
+// ─── Audio Start / Stop ───────────────────────────────────────────────────────
+
+async function toggleAudio() {
+  const btn = document.getElementById("start-btn");
+
+  if (!audioStarted) {
+    await Tone.start();
+    Tone.Transport.bpm.value = 120;
+    Tone.Transport.swing = 0.15;
+
+    // Start loops
+    padLoop.start(0);
+    bassLoop.start(0);
+    percLoop.start(0);
+    textureSynth.start();
+    textureFilter.start();
+
+    // Start transport
+    Tone.Transport.start();
+
+    // Apply initial scene
+    applyScene(currentScene);
+
+    audioStarted = true;
+    btn.textContent = "Stop Audio";
+    btn.classList.add("active");
+    updateUI();
+  } else {
+    Tone.Transport.stop();
+    textureSynth.stop();
+
+    audioStarted = false;
+    btn.textContent = "Start Audio";
+    btn.classList.remove("active");
+    updateUI();
+  }
+}
+
+// ─── UI Updates ───────────────────────────────────────────────────────────────
+
+function setConnectionStatus(status) {
+  const dot = document.getElementById("ws-dot");
+  const label = document.getElementById("ws-status");
+  dot.className = "dot " + status;
+  label.textContent = status;
+}
+
+function updateUI() {
+  // Scene
+  const scene = SCENES[currentScene];
+  document.getElementById("scene-name").textContent =
+    scene ? `${currentScene}: ${scene.name}` : "—";
+
+  // Transport
+  document.getElementById("transport-status").textContent =
+    Tone.Transport.state === "started" ? "playing" : "stopped";
+
+  // Layers
+  const layersEl = document.getElementById("layers");
+  layersEl.innerHTML = "";
+  for (const [name, layer] of Object.entries(layers)) {
+    const el = document.createElement("div");
+    el.className = "layer" + (layer.muted ? " muted" : "");
+    el.textContent = name;
+    layersEl.appendChild(el);
+  }
+
+  // Params
+  const paramsEl = document.getElementById("params");
+  paramsEl.innerHTML = "";
+  for (const [name, value] of Object.entries(paramState)) {
+    const row = document.createElement("div");
+    row.className = "param-row";
+    const label = name.replace(/_/g, " ");
+    const pct = Math.round(value * 100);
+    row.innerHTML = `
+      <span>${label}</span>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div class="param-bar-bg"><div class="param-bar" style="width:${pct}%"></div></div>
+        <span style="font-size:10px;color:#555;width:30px;text-align:right;">${pct}%</span>
+      </div>
+    `;
+    paramsEl.appendChild(row);
+  }
+}
+
+function addLog(address, args) {
+  const log = document.getElementById("log");
+  const entry = document.createElement("div");
+  entry.className = "log-entry";
+  const time = new Date().toLocaleTimeString("en-US", { hour12: false, fractionalSecondDigits: 1 });
+  const argsStr = args.map(a => typeof a === "number" ? a.toFixed(2) : `"${a}"`).join(" ");
+  entry.innerHTML = `<span class="ts">${time}</span> <span class="addr">${address}</span> <span class="args">${argsStr}</span>`;
+  log.prepend(entry);
+  // Trim
+  while (log.children.length > MAX_LOG_ENTRIES) {
+    log.removeChild(log.lastChild);
+  }
+}
+
+// ─── Init ─────────────────────────────────────────────────────────────────────
+
+updateUI();
+connect();
+
+</script>
+</body>
+</html>

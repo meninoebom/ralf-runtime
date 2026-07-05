@@ -32,7 +32,11 @@ src/
 │   └── validator.ts      # Validate scene config on load (quality names, intent refs, gates)
 console/
 └── index.html            # Performance Console — live dashboard + scene editor (served on :3300)
+translators/
+└── tonejs/               # Reference translator: consumes /ralf/act/* over WS (:3200), plays via Tone.js
 ```
+
+Translators are separate processes speaking the act-message protocol; any runtime that implements the protocol can be a translator (sound-engine and max4live are richer examples). The tonejs reference implementation lives here (folded in from the retired ralf-translators repo, July 2026) so the protocol always ships with a working consumer.
 
 ## Key Design Decisions
 

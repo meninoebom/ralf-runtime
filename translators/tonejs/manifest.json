@@ -1,0 +1,73 @@
+{
+  "name": "tonejs",
+  "description": "Browser-based Tone.js synthesizer with tracks, effects, and scene management",
+  "actions": [
+    {
+      "name": "trigger/unmute_track",
+      "type": "trigger",
+      "description": "Unmute a track",
+      "args": {
+        "track": { "type": "enum", "values": ["pad", "bass", "perc", "texture"], "required": true }
+      }
+    },
+    {
+      "name": "trigger/mute_track",
+      "type": "trigger",
+      "description": "Mute a track",
+      "args": {
+        "track": { "type": "enum", "values": ["pad", "bass", "perc", "texture"], "required": true }
+      }
+    },
+    {
+      "name": "trigger/fire_next_scene",
+      "type": "trigger",
+      "description": "Advance to the next scene"
+    },
+    {
+      "name": "trigger/fire_scene",
+      "type": "trigger",
+      "description": "Jump to a specific scene by number",
+      "args": {
+        "scene": { "type": "number", "required": true }
+      }
+    },
+    {
+      "name": "trigger/start_playing",
+      "type": "trigger",
+      "description": "Start transport playback"
+    },
+    {
+      "name": "trigger/stop_playing",
+      "type": "trigger",
+      "description": "Stop transport playback"
+    },
+    {
+      "name": "set/filter_cutoff",
+      "type": "set",
+      "description": "Filter cutoff frequency (reading value 0-1 maps to 200-8000 Hz)"
+    },
+    {
+      "name": "set/volume",
+      "type": "set",
+      "description": "Master volume (reading value 0-1 maps to -40..0 dB)"
+    },
+    {
+      "name": "set/reverb_wet",
+      "type": "set",
+      "description": "Reverb wet/dry mix (0-1)"
+    },
+    {
+      "name": "set/delay_wet",
+      "type": "set",
+      "description": "Delay wet/dry mix (0-1)"
+    },
+    {
+      "name": "set/send_level",
+      "type": "set",
+      "description": "Effect send level (0-1)",
+      "args": {
+        "send": { "type": "enum", "values": ["reverb", "delay"], "required": true }
+      }
+    }
+  ]
+}
