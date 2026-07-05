@@ -32,9 +32,16 @@ export class ToneTranslator {
   private currentScene = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
+  // Current arc phase, driven by /ralf/act/trigger/set_phase. -1 until the first
+  // phase change (or for a scene with no arc).
+  currentPhaseId = "";
+  currentPhaseIndex = -1;
+
   // Override these to wire into your Tone.js audio graph
   onSet: (action: string, value: number, args: (string | number)[]) => void = () => {};
   onTrigger: (action: string, readingValue: number, args: (string | number)[]) => void = () => {};
+  // Override to key palette/material changes to the arc phase.
+  onPhaseChange: (phaseId: string, phaseIndex: number) => void = () => {};
   onStateRequest: () => TranslatorState = () => ({
     tempo: 120,
     playing: false,
@@ -76,6 +83,18 @@ export class ToneTranslator {
 
     const msgType = parts[0];
     const action = parts.slice(1).join("/");
+
+    // set_phase breaks the readingValue-first convention: its args are
+    // [phaseId (string), phaseIndex (number)]. Handle it before the generic
+    // dispatch so the phase id is not swallowed as a numeric reading value.
+    if (msgType === "trigger" && action === "set_phase") {
+      this.currentPhaseId = String(args[0] ?? "");
+      this.currentPhaseIndex = typeof args[1] === "number" ? args[1] : 0;
+      console.log(`[tonejs] set_phase → ${this.currentPhaseId} [${this.currentPhaseIndex}]`);
+      this.onPhaseChange(this.currentPhaseId, this.currentPhaseIndex);
+      return;
+    }
+
     const readingValue = typeof args[0] === "number" ? args[0] : 0;
     const extraArgs = args.slice(1);
 
