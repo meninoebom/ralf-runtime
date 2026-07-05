@@ -149,9 +149,9 @@ export class WsServer {
       readings: state.readings,
       tick: state.tick,
       translatorState: state.translatorState,
-      // arcState is present only for arc-bearing scenes; the field is omitted
-      // entirely otherwise (the console hides its strip when absent).
-      ...(state.arcState ? { arcState: state.arcState } : {}),
+      // arcState is present only for arc-bearing scenes; JSON.stringify omits the
+      // key when it is undefined (the console hides its strip when absent).
+      arcState: state.arcState,
     });
   }
 

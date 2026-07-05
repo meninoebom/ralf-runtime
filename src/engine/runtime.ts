@@ -362,9 +362,18 @@ export class Runtime {
     this.handlePhaseEvent(prev, this.arc.skip());
   }
 
-  /** Console command: reset the arc to phase 0. Safe no-op with no arc. */
+  /**
+   * Console command: reset the arc to phase 0. Safe no-op with no arc. Emits
+   * set_phase for phase 0 so OSC translators re-sync — a reset that only moved the
+   * runtime would leave translators stuck on the phase they were last told (the
+   * same reason a loop back to phase 0 broadcasts set_phase).
+   */
   arcReset() {
-    this.arc?.reset();
+    if (!this.arc) return;
+    const prev = this.arc.getState();
+    this.arc.reset();
+    const now = this.arc.getState();
+    this.handlePhaseEvent(prev, { phaseId: now.phaseId, phaseIndex: now.phaseIndex, reason: "manual" });
   }
 
   private firstRealDancerId(): string {

@@ -61,15 +61,21 @@ describe("Runtime arc controls", () => {
     expect(sp[0].args).toEqual(["build", 1]);
   });
 
-  it("arcReset returns to phase 0", () => {
+  it("arcReset returns to phase 0 and emits set_phase so translators re-sync", () => {
     const rt = new Runtime(arcScene());
-    rt.setActHandler(() => {});
+    const acts: ActMessage[] = [];
+    rt.setActHandler((m) => acts.push(m));
     rt.arcSkip();
     rt.arcSkip();
     expect(rt.getState().arcState!.phaseIndex).toBe(2);
+    acts.length = 0; // ignore the skip set_phase acts
     rt.arcReset();
     expect(rt.getState().arcState!.phaseIndex).toBe(0);
     expect(rt.getState().arcState!.held).toBe(false);
+    // reset broadcasts phase 0 to translators (not just the runtime/console)
+    const sp = acts.filter((a) => a.address === "/ralf/act/trigger/set_phase");
+    expect(sp.length).toBe(1);
+    expect(sp[0].args).toEqual(["intro", 0]);
   });
 
   it("hasArc reflects whether the scene has an arc", () => {
