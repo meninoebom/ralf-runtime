@@ -19,7 +19,27 @@ export interface SceneConfig {
   readings: ReadingConfig[];
   intents: Record<string, IntentOption[] | IntentPoolConfig>;
   translator: TranslatorConfig;
+  arc?: ArcConfig; // optional temporal layer; absent = timeless scene (unchanged behavior)
   _manifest?: TranslatorManifest;
+}
+
+// ─── Arc (temporal composition) ──────────────────────────────────────────────
+// An ordered sequence of phases layered over a scene. Gates which readings are
+// live (how the body is heard), broadcasts phase changes to the translator (what
+// the music offers), and advances via engagement-modulated timers and
+// condition-based exits. A scene has at most one arc.
+
+export interface ArcConfig {
+  phases: PhaseConfig[]; // ordered; at least one
+  engagement: { reading: string; window?: number }; // window in seconds (default 10)
+  on_complete?: "hold" | "loop"; // default "hold"
+}
+
+export interface PhaseConfig {
+  id: string; // unique within the arc
+  duration?: [number, number]; // [min, max] seconds; effective duration modulated by engagement; absent = no timed exit
+  exit_when?: { reading: string; above?: number; below?: number; sustain: number }; // early exit when condition sustains `sustain` seconds
+  hint?: string; // console display text
 }
 
 export interface IntentPoolConfig {
@@ -42,6 +62,7 @@ export interface ReadingConfig {
   on_exit?: string[];          // intent names to fire on falling edge
   trajectory?: { window: number; above?: number; below?: number };
   scope?: "per_dancer" | "crowd" | "broadcast"; // default "per_dancer" (real dancers only, skips _crowd)
+  phases?: string[]; // arc phase ids this reading is live in; absent = live in all phases
 }
 
 /**
@@ -137,6 +158,17 @@ export interface ReadingValue {
 export interface ActMessage {
   address: string;
   args: (string | number)[];
+}
+
+// Arc runtime state — server-authoritative, included in the WS state broadcast.
+export interface ArcState {
+  phaseId: string;
+  phaseIndex: number;
+  totalPhases: number;
+  progress: number;    // 0-1 through the current phase
+  engagement: number;  // 0-1 rolling engagement level
+  held: boolean;       // console HOLD is pinning the phase
+  complete: boolean;   // arc reached its final phase under on_complete: "hold"
 }
 
 export interface TranslatorState {

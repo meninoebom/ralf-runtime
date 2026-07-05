@@ -65,8 +65,16 @@ export function validateScene(scene: SceneConfig, manifest?: TranslatorManifest)
     dancerIds.add(id);
   }
 
-  // Collect defined intent names
+  // Collect defined intent names and reading ids (arc references target reading ids).
   const definedIntents = new Set(Object.keys(scene.intents));
+  const readingIds = new Set(scene.readings.map((r) => r.id));
+
+  // Collect arc phase ids up front: readings declare which phases they are live in
+  // (checked inside the readings loop below), and the arc block reuses this set.
+  const phaseIds = new Set<string>();
+  if (scene.arc) {
+    for (const phase of scene.arc.phases) phaseIds.add(phase.id);
+  }
 
   // Check readings
   for (let i = 0; i < scene.readings.length; i++) {
@@ -199,6 +207,84 @@ export function validateScene(scene: SceneConfig, manifest?: TranslatorManifest)
           });
         }
       }
+    }
+
+    // Arc rule 2: reading.phases entries must reference declared arc phase ids.
+    // (With no arc, phaseIds is empty, so any phase reference is unknown — a config error.)
+    if (reading.phases) {
+      for (let j = 0; j < reading.phases.length; j++) {
+        const phaseId = reading.phases[j];
+        if (!phaseIds.has(phaseId)) {
+          errors.push({
+            path: `${prefix}.phases[${j}]`,
+            message: `Reading "${reading.id}" references unknown arc phase id "${phaseId}"`,
+          });
+        }
+      }
+    }
+  }
+
+  // ─── Arc validation (temporal composition guardrails) ─────────────────────
+  // These are all blocking errors: a malformed arc fails silently on stage
+  // otherwise. Messages name the exact phase/reading at fault (rehearsal reality).
+  if (scene.arc) {
+    const arc = scene.arc;
+
+    // Rule 5: an arc must declare at least one phase.
+    if (arc.phases.length === 0) {
+      errors.push({ path: "arc.phases", message: "Arc has an empty phases array; declare at least one phase" });
+    }
+
+    // Rule 1: phase ids must be unique within the arc.
+    const seenPhaseIds = new Set<string>();
+    for (let i = 0; i < arc.phases.length; i++) {
+      const phase = arc.phases[i];
+      if (seenPhaseIds.has(phase.id)) {
+        errors.push({ path: `arc.phases[${i}].id`, message: `Duplicate arc phase id: "${phase.id}"` });
+      }
+      seenPhaseIds.add(phase.id);
+
+      // Rule 4: duration is [min, max] with 0 ≤ min ≤ max.
+      if (phase.duration) {
+        const [min, max] = phase.duration;
+        if (min < 0 || max < 0) {
+          errors.push({ path: `arc.phases[${i}].duration`, message: `Phase "${phase.id}" has a negative duration ([${min}, ${max}])` });
+        } else if (min > max) {
+          errors.push({ path: `arc.phases[${i}].duration`, message: `Phase "${phase.id}" duration min (${min}) exceeds max (${max})` });
+        }
+      }
+
+      // Rule 3 (exit_when) + Rule 6 (sustain): the reading must exist; sustain > 0.
+      if (phase.exit_when) {
+        if (!readingIds.has(phase.exit_when.reading)) {
+          errors.push({
+            path: `arc.phases[${i}].exit_when.reading`,
+            message: `Phase "${phase.id}" exit_when references unknown reading id "${phase.exit_when.reading}"`,
+          });
+        }
+        if (phase.exit_when.sustain <= 0) {
+          errors.push({
+            path: `arc.phases[${i}].exit_when.sustain`,
+            message: `Phase "${phase.id}" exit_when.sustain must be > 0, got ${phase.exit_when.sustain}`,
+          });
+        }
+      }
+    }
+
+    // Rule 3 (engagement): the engagement reading must exist.
+    if (!readingIds.has(arc.engagement.reading)) {
+      errors.push({
+        path: "arc.engagement.reading",
+        message: `Arc engagement references unknown reading id "${arc.engagement.reading}"`,
+      });
+    }
+
+    // Rule 6 (window): engagement window, if given, must be > 0.
+    if (arc.engagement.window !== undefined && arc.engagement.window <= 0) {
+      errors.push({
+        path: "arc.engagement.window",
+        message: `Arc engagement.window must be > 0, got ${arc.engagement.window}`,
+      });
     }
   }
 

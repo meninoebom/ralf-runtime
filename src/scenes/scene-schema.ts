@@ -84,7 +84,39 @@ const ReadingSchema = z.object({
     })
     .optional(),
   scope: z.enum(["per_dancer", "crowd", "broadcast"]).optional(),
+  phases: z.array(z.string()).optional(), // arc phase ids this reading is live in
 });
+
+// ─── Arc (temporal composition) ──────────────────────────────────────────────
+// PhaseConfig: `duration` is a strict [min, max] tuple; `exit_when` is strict so a
+// typo'd key is rejected rather than silently ignored (mirrors the reading intent
+// object form). Semantic checks (min ≤ max, sustain > 0, id refs) live in the validator.
+const PhaseSchema = z
+  .object({
+    id: z.string(),
+    duration: z.tuple([z.number(), z.number()]).optional(),
+    exit_when: z
+      .object({
+        reading: z.string(),
+        above: z.number().optional(),
+        below: z.number().optional(),
+        sustain: z.number(),
+      })
+      .strict()
+      .optional(),
+    hint: z.string().optional(),
+  })
+  .strict();
+
+const ArcSchema = z
+  .object({
+    phases: z.array(PhaseSchema),
+    engagement: z
+      .object({ reading: z.string(), window: z.number().optional() })
+      .strict(),
+    on_complete: z.enum(["hold", "loop"]).optional(),
+  })
+  .strict();
 
 // IntentOption: `weight` is a required number (C5). `args` values are string|number.
 const IntentOptionSchema = z
@@ -123,6 +155,7 @@ export const SceneSchema = z.object({
   readings: z.array(ReadingSchema),
   intents: z.record(z.string(), IntentEntrySchema),
   translator: TranslatorSchema,
+  arc: ArcSchema.optional(),
 });
 
 // Compile-time guard that the schema output stays assignable to SceneConfig:
