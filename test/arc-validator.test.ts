@@ -159,6 +159,23 @@ describe("Arc validator — rule 6: sustain / window bounds", () => {
   });
 });
 
+describe("Arc validator — exit_when needs a threshold", () => {
+  it("rejects exit_when with neither above nor below, naming the phase", () => {
+    const scene = arcScene();
+    scene.arc!.phases[1].exit_when = { reading: "stillness_r", sustain: 5 };
+    const errors = validateScene(scene);
+    expect(errors.length).toBe(1);
+    expect(errors[0].message).toContain("peak");
+    expect(errors[0].message).toContain("neither above nor below");
+  });
+
+  it("accepts exit_when with only below", () => {
+    const scene = arcScene();
+    scene.arc!.phases[1].exit_when = { reading: "stillness_r", below: 0.05, sustain: 5 };
+    expect(validateScene(scene)).toEqual([]);
+  });
+});
+
 // The structural (zod) layer must accept the arc block and preserve it through
 // the load gate — otherwise the whole feature is silently stripped on load.
 describe("Arc structural schema (Layer 1)", () => {

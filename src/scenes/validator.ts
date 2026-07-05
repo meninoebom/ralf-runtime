@@ -268,6 +268,14 @@ export function validateScene(scene: SceneConfig, manifest?: TranslatorManifest)
             message: `Phase "${phase.id}" exit_when.sustain must be > 0, got ${phase.exit_when.sustain}`,
           });
         }
+        // An exit_when with no threshold has no evaluable condition — a broken
+        // early-exit that can never fire. Mirrors the trajectory "no effect" guard.
+        if (phase.exit_when.above === undefined && phase.exit_when.below === undefined) {
+          errors.push({
+            path: `arc.phases[${i}].exit_when`,
+            message: `Phase "${phase.id}" exit_when has neither above nor below, so its condition can never be evaluated`,
+          });
+        }
       }
     }
 
