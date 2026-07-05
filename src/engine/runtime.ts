@@ -270,12 +270,13 @@ export class Runtime {
       }
     }
 
-    // ── Arc update (between values and intents) ──
-    if (this.arc) {
-      this.updateArc(allReadings);
-    }
+    // ── Arc update (between values and intents); a no-op when the scene has no arc ──
+    this.updateArc(allReadings);
 
     // ── Pass 2: intent evaluation, gated by phase-liveness ──
+    // Byte-identical to the old single pass for arc-less scenes. This relies on the
+    // act handler being fire-and-forget: it must not synchronously mutate dancer
+    // qualities or hysteresis state that a later reading's value would depend on.
     for (const { effectiveDancerId, readingConfig, reading } of evaluated) {
       const phaseLive = this.arc ? this.arc.isPhaseLive(readingConfig.phases) : true;
       this.applyReadingIntents(effectiveDancerId, readingConfig, reading, phaseLive);
