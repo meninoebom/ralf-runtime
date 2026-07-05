@@ -12,6 +12,8 @@ import type {
   IntentPoolConfig,
   ReadingIntentWithThreshold,
   SceneSettings,
+  ArcState,
+  PhaseEvent,
 } from "../types.js";
 import { Sense } from "../primitives/sense.js";
 import { Smooth } from "../primitives/smooth.js";
@@ -321,18 +323,57 @@ export class Runtime {
 
     const prev = this.arc.getState();
     const event = this.arc.update(dt, readingValues);
+    this.handlePhaseEvent(prev, event);
+  }
+
+  /**
+   * Common handling for a phase change from any source (timer, condition, manual
+   * skip, loop): log it tuning-legibly and broadcast set_phase to translators.
+   * `prev` is the state captured BEFORE the advance, so it describes the phase left.
+   */
+  private handlePhaseEvent(prev: ArcState, event: PhaseEvent | null) {
     if (!event) return;
 
-    // Tuning-legible phase-change log: the phase left, why, how long it ran, its
-    // engagement-modulated duration, and the engagement level at exit.
+    // The phase left, why, how long it ran, its engagement-modulated duration, and
+    // the engagement level at exit.
     const effDur = prev.effectiveDuration === null ? "—" : `${prev.effectiveDuration.toFixed(1)}s`;
     console.log(
       `[arc] ${prev.phaseId} → ${event.phaseId} (${event.reason}) ` +
         `elapsed=${prev.elapsed.toFixed(1)}s effDur=${effDur} engagement=${prev.engagement.toFixed(2)}`,
     );
 
-    // Broadcast the phase change to translators.
     this.onAct?.({ address: "/ralf/act/trigger/set_phase", args: [event.phaseId, event.phaseIndex] });
+  }
+
+  /** True if the running scene has an arc. */
+  hasArc(): boolean {
+    return this.arc !== null;
+  }
+
+  /** Console command: toggle HOLD on the current phase. Safe no-op with no arc. */
+  arcHold() {
+    this.arc?.hold();
+  }
+
+  /** Console command: advance the arc immediately (reason "manual"). Safe no-op with no arc. */
+  arcSkip() {
+    if (!this.arc) return;
+    const prev = this.arc.getState();
+    this.handlePhaseEvent(prev, this.arc.skip());
+  }
+
+  /**
+   * Console command: reset the arc to phase 0. Safe no-op with no arc. Emits
+   * set_phase for phase 0 so OSC translators re-sync — a reset that only moved the
+   * runtime would leave translators stuck on the phase they were last told (the
+   * same reason a loop back to phase 0 broadcasts set_phase).
+   */
+  arcReset() {
+    if (!this.arc) return;
+    const prev = this.arc.getState();
+    this.arc.reset();
+    const now = this.arc.getState();
+    this.handlePhaseEvent(prev, { phaseId: now.phaseId, phaseIndex: now.phaseIndex, reason: "manual" });
   }
 
   private firstRealDancerId(): string {
