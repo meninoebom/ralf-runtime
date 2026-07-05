@@ -171,6 +171,15 @@ export interface ArcState {
   complete: boolean;   // arc reached its final phase under on_complete: "hold"
 }
 
+// Emitted by ArcEngine.update() on a phase change. Drives the set_phase broadcast.
+// reason: what caused the change — timer expiry, exit_when condition, manual
+// skip, or a wrap-around under on_complete: "loop".
+export interface PhaseEvent {
+  phaseId: string;
+  phaseIndex: number;
+  reason: "timer" | "condition" | "manual" | "loop";
+}
+
 export interface TranslatorState {
   tempo: number;
   playing: boolean;
