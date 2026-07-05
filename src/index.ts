@@ -152,6 +152,17 @@ async function main() {
     return gate.scene;
   });
 
+  ws.setArcCommandHandler((command) => {
+    if (!runtime.hasArc()) {
+      log("arc", `arc/${command} ignored — scene has no arc`);
+      return;
+    }
+    if (command === "hold") runtime.arcHold();
+    else if (command === "skip") runtime.arcSkip();
+    else if (command === "reset") runtime.arcReset();
+    log("arc", `arc/${command}`);
+  });
+
   ws.setGetManifestHandler(() => manifest);
 
   ws.setListScenesHandler(() => listScenes());

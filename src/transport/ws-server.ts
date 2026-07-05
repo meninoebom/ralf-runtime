@@ -23,6 +23,7 @@ export class WsServer {
   private onListScenes: (() => Promise<string[]>) | null = null;
   private onSaveSceneAs: ((name: string) => Promise<void>) | null = null;
   private onSwitchScene: ((name: string) => Promise<SceneConfig | null>) | null = null;
+  private onArcCommand: ((command: "hold" | "skip" | "reset") => void) | null = null;
 
   constructor(private port: number) {}
 
@@ -68,6 +69,10 @@ export class WsServer {
 
   setSwitchSceneHandler(handler: (name: string) => Promise<SceneConfig | null>) {
     this.onSwitchScene = handler;
+  }
+
+  setArcCommandHandler(handler: (command: "hold" | "skip" | "reset") => void) {
+    this.onArcCommand = handler;
   }
 
   start() {
@@ -144,6 +149,9 @@ export class WsServer {
       readings: state.readings,
       tick: state.tick,
       translatorState: state.translatorState,
+      // arcState is present only for arc-bearing scenes; the field is omitted
+      // entirely otherwise (the console hides its strip when absent).
+      ...(state.arcState ? { arcState: state.arcState } : {}),
     });
   }
 
@@ -241,6 +249,18 @@ export class WsServer {
         }).catch((err) => {
           ws.send(JSON.stringify({ type: "error", message: (err as Error).message }));
         });
+        break;
+      }
+      case "arc/hold":
+      case "arc/skip":
+      case "arc/reset": {
+        // Route to the runtime's arc engine. A safe no-op with no arc (the handler
+        // guards). Broadcast fresh state to ALL clients so every console reflects
+        // the change immediately — arc state is server-authoritative and refresh-safe.
+        const command = msg.type.slice("arc/".length) as "hold" | "skip" | "reset";
+        this.onArcCommand?.(command);
+        const state = this.onGetState?.();
+        if (state) this.broadcast(this.serializeState(state));
         break;
       }
       case "ping": {

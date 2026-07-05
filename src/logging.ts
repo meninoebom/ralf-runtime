@@ -1,6 +1,6 @@
 import { appendFile } from "node:fs/promises";
 
-type LogCategory = "act" | "scene" | "connect" | "disconnect" | "staleness" | "error";
+type LogCategory = "act" | "scene" | "connect" | "disconnect" | "staleness" | "arc" | "error";
 
 let logFilePath: string | null = null;
 
