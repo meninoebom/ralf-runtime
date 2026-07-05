@@ -169,6 +169,8 @@ export interface ArcState {
   engagement: number;  // 0-1 rolling engagement level
   held: boolean;       // console HOLD is pinning the phase
   complete: boolean;   // arc reached its final phase under on_complete: "hold"
+  elapsed: number;                    // seconds accumulated in the current phase
+  effectiveDuration: number | null;   // engagement-modulated duration, null for AWAIT/no-timer phases
 }
 
 // Emitted by ArcEngine.update() on a phase change. Drives the set_phase broadcast.
@@ -193,6 +195,7 @@ export interface RuntimeState {
   readings: ReadingValue[];
   tick: number;
   translatorState: TranslatorState;
+  arcState?: ArcState; // present only when the scene has an arc
 }
 
 // ─── Hysteresis state for gates ─────────────────────────────────────────────

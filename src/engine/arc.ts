@@ -113,6 +113,8 @@ export class ArcEngine {
       engagement: this.engagement(),
       held: this.held,
       complete: this.complete,
+      elapsed: this.phaseElapsed,
+      effectiveDuration: duration,
     };
   }
 
