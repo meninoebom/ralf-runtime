@@ -101,7 +101,10 @@ export class ArcEngine {
   getState(): ArcState {
     const phase = this.config.phases[this.phaseIndex];
     const duration = phase ? this.effectiveDuration(phase) : null;
-    const progress = duration ? clamp01(this.phaseElapsed / duration) : this.complete ? 1 : 0;
+    let progress: number;
+    if (duration) progress = clamp01(this.phaseElapsed / duration);
+    else if (this.complete) progress = 1; // pinned final phase reads as fully done
+    else progress = 0; // AWAIT / no-duration phase has no meaningful progress
     return {
       phaseId: phase?.id ?? "",
       phaseIndex: this.phaseIndex,
@@ -132,8 +135,7 @@ export class ArcEngine {
   /** Reset to phase 0 with engagement buffer and all timers cleared. */
   reset(): void {
     this.phaseIndex = 0;
-    this.phaseElapsed = 0;
-    this.sustainTime = 0;
+    this.resetPhaseTimers();
     this.complete = false;
     this.held = false;
     this.clearEngagement();
@@ -176,8 +178,7 @@ export class ArcEngine {
         // Wrap to phase 0 with a fresh engagement buffer and cleared timers. The
         // wrap itself is the event, so the reason is always "loop".
         this.phaseIndex = 0;
-        this.phaseElapsed = 0;
-        this.sustainTime = 0;
+        this.resetPhaseTimers();
         this.clearEngagement();
         return this.eventForCurrent("loop");
       }
@@ -188,9 +189,13 @@ export class ArcEngine {
     }
 
     this.phaseIndex = next;
+    this.resetPhaseTimers();
+    return this.eventForCurrent(reason);
+  }
+
+  private resetPhaseTimers(): void {
     this.phaseElapsed = 0;
     this.sustainTime = 0;
-    return this.eventForCurrent(reason);
   }
 
   private eventForCurrent(reason: PhaseEvent["reason"]): PhaseEvent {
