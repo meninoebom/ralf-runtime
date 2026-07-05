@@ -19,6 +19,7 @@ import { Recognize } from "../primitives/recognize.js";
 import { combine } from "../primitives/combine.js";
 import { draw } from "../primitives/draw.js";
 import { act } from "../primitives/act.js";
+import { ArcEngine } from "./arc.js";
 import { computeRelational, linearRegressionSlope, type RelationalResult } from "./relational.js";
 
 const ALL_QUALITIES: QualityName[] = [
@@ -46,6 +47,13 @@ interface DancerMeta {
   trajectoryBuffers: Map<string, number[]>;  // readingId -> recent values
 }
 
+/** A reading whose value is computed (pass 1), awaiting phase-gated intent firing (pass 2). */
+interface EvaluatedReading {
+  effectiveDancerId: string;
+  readingConfig: ReadingConfig;
+  reading: ReadingValue;
+}
+
 /**
  * The Runtime is the brain — it ticks at 30fps, evaluating the
  * scene's dataflow graph each frame.
@@ -70,7 +78,12 @@ export class Runtime {
   private readonly LEAD_HYSTERESIS_FRAMES = 10;
   private interval: ReturnType<typeof setInterval> | null = null;
   private _tick = 0;
+  private _fps = 30; // frame rate; sets the dt fed to the arc (seconds per tick)
   private _translatorState: TranslatorState = { tempo: 120, playing: false, scene: 0 };
+
+  // The arc (temporal composition), or null for a timeless scene. When null, the
+  // tick loop takes no arc code path and behaves exactly as before.
+  private arc: ArcEngine | null = null;
 
   private onAct: ActHandler | null = null;
   private onState: StateHandler | null = null;
@@ -78,6 +91,7 @@ export class Runtime {
   constructor(scene: SceneConfig) {
     this.scene = scene;
     this.initDancers(scene);
+    this.initArc(scene);
   }
 
   setActHandler(handler: ActHandler) {
@@ -212,6 +226,14 @@ export class Runtime {
     const allReadings: ReadingValue[] = [];
     const crowd = this.dancers.get("_crowd");
 
+    // The arc runs BETWEEN reading-value computation and intent evaluation, so the
+    // tick is split into two passes. Pass 1 computes every reading VALUE (always,
+    // regardless of phase — keeps AdaptiveRange calibration and smoothing warm).
+    // The arc then advances on those values. Pass 2 fires intents, gated by which
+    // phase each reading is live in. For an arc-less scene the gate is always open,
+    // so pass 2 is identical to the old single-pass behavior.
+    const evaluated: EvaluatedReading[] = [];
+
     for (const dancer of this.dancers.values()) {
       const hState = this.hysteresisState.get(dancer.id) ?? new Map();
       this.hysteresisState.set(dancer.id, hState);
@@ -226,7 +248,7 @@ export class Runtime {
         if (dancer.id === "_crowd") continue;
         if (scope === "crowd" || scope === "broadcast") continue;
 
-        this.evaluateReading(dancer, readingConfig, hState, hysteresisBand, allReadings);
+        evaluated.push(this.computeReadingValue(dancer, readingConfig, hState, hysteresisBand, allReadings));
       }
     }
 
@@ -244,8 +266,19 @@ export class Runtime {
           ? (crowd.meta?.lead_id || this.firstRealDancerId())
           : "_crowd";
 
-        this.evaluateReading(crowd, readingConfig, hState, hysteresisBand, allReadings, targetId);
+        evaluated.push(this.computeReadingValue(crowd, readingConfig, hState, hysteresisBand, allReadings, targetId));
       }
+    }
+
+    // ── Arc update (between values and intents) ──
+    if (this.arc) {
+      this.updateArc(allReadings);
+    }
+
+    // ── Pass 2: intent evaluation, gated by phase-liveness ──
+    for (const { effectiveDancerId, readingConfig, reading } of evaluated) {
+      const phaseLive = this.arc ? this.arc.isPhaseLive(readingConfig.phases) : true;
+      this.applyReadingIntents(effectiveDancerId, readingConfig, reading, phaseLive);
     }
 
     // Mark stale dancers
@@ -262,11 +295,43 @@ export class Runtime {
       readings: allReadings,
       tick: this._tick,
       translatorState: { ...this._translatorState },
+      arcState: this.arc?.getState(),
     });
     } catch (err) {
       console.error("[runtime] tick error:", err);
       return;
     }
+  }
+
+  /**
+   * Advance the arc on this tick's freshly computed reading values, then broadcast
+   * any phase change. Called between pass 1 and pass 2 of the reading loop.
+   */
+  private updateArc(allReadings: ReadingValue[]) {
+    if (!this.arc) return;
+    const dt = 1 / this._fps;
+
+    // Solo v1: one value per reading id. (Crowd arcs are out of scope; last write
+    // wins, which is unambiguous for a single dancer.) Readings missing this tick
+    // are absent from the map, and the arc treats them as 0 — the graceful
+    // stale/lost-dancer path (no NaN, no advance on garbage).
+    const readingValues = new Map<string, number>();
+    for (const r of allReadings) readingValues.set(r.id, r.value);
+
+    const prev = this.arc.getState();
+    const event = this.arc.update(dt, readingValues);
+    if (!event) return;
+
+    // Tuning-legible phase-change log: the phase left, why, how long it ran, its
+    // engagement-modulated duration, and the engagement level at exit.
+    const effDur = prev.effectiveDuration === null ? "—" : `${prev.effectiveDuration.toFixed(1)}s`;
+    console.log(
+      `[arc] ${prev.phaseId} → ${event.phaseId} (${event.reason}) ` +
+        `elapsed=${prev.elapsed.toFixed(1)}s effDur=${effDur} engagement=${prev.engagement.toFixed(2)}`,
+    );
+
+    // Broadcast the phase change to translators.
+    this.onAct?.({ address: "/ralf/act/trigger/set_phase", args: [event.phaseId, event.phaseIndex] });
   }
 
   private firstRealDancerId(): string {
@@ -295,14 +360,20 @@ export class Runtime {
     return this._leadId;
   }
 
-  private evaluateReading(
+  /**
+   * Pass 1: compute a reading's VALUE (combine + trajectory gate) and record it.
+   * Always runs, regardless of phase, so calibration and smoothing stay warm.
+   * Intent firing is deferred to pass 2 (applyReadingIntents) so the arc can run
+   * on these values first.
+   */
+  private computeReadingValue(
     dancer: DancerState,
     readingConfig: ReadingConfig,
     hState: HysteresisState,
     hysteresisBand: number,
     allReadings: ReadingValue[],
     overrideDancerId?: string,  // broadcast: fire intents as this dancer
-  ) {
+  ): EvaluatedReading {
     const effectiveDancerId = overrideDancerId ?? dancer.id;
     const reading = combine(readingConfig, dancer.qualities, hState, hysteresisBand);
 
@@ -333,12 +404,28 @@ export class Runtime {
     }
 
     allReadings.push(reading);
+    return { effectiveDancerId, readingConfig, reading };
+  }
+
+  /**
+   * Pass 2: fire (or exit) a reading's intents. A reading is effectively active
+   * only when its gate passed AND its phase is live. Folding phase-liveness into
+   * the active flag means a phase change that deactivates a reading falls out of
+   * the existing falling-edge machinery for free: on_exit fires once, edges clear.
+   */
+  private applyReadingIntents(
+    effectiveDancerId: string,
+    readingConfig: ReadingConfig,
+    reading: ReadingValue,
+    phaseLive: boolean,
+  ) {
+    const effectiveActive = reading.active && phaseLive;
 
     const readingActiveKey = `${effectiveDancerId}:${readingConfig.id}:__active__`;
     const readingWasActive = this.edgeState.get(readingActiveKey) ?? false;
-    this.edgeState.set(readingActiveKey, reading.active);
+    this.edgeState.set(readingActiveKey, effectiveActive);
 
-    if (reading.active) {
+    if (effectiveActive) {
       this.resolveIntents(effectiveDancerId, readingConfig, reading);
     } else {
       if (readingWasActive && readingConfig.on_exit) {
@@ -436,6 +523,7 @@ export class Runtime {
   }
 
   start(fps = 30) {
+    this._fps = fps;
     if (this.interval) return;
     const ms = Math.round(1000 / fps);
     this.interval = setInterval(() => this.tick(), ms);
@@ -468,6 +556,7 @@ export class Runtime {
       ),
       tick: this._tick,
       translatorState: { ...this._translatorState },
+      arcState: this.arc?.getState(),
     };
   }
 
@@ -489,6 +578,7 @@ export class Runtime {
     this._leadChallenger = null;
     this._tick = 0;
     this.initDancers(scene);
+    this.initArc(scene);
   }
 
   getScene(): SceneConfig {
@@ -503,6 +593,11 @@ export class Runtime {
     if (patch.name !== undefined) this.scene.name = patch.name;
     if (patch.translator !== undefined) this.scene.translator = patch.translator;
     // Note: dancers are NOT updated — adding/removing dancers requires loadScene()
+  }
+
+  /** Build the arc engine for a scene, or clear it if the scene has no arc. */
+  private initArc(scene: SceneConfig) {
+    this.arc = scene.arc ? new ArcEngine(scene.arc) : null;
   }
 
   private initDancers(scene: SceneConfig) {
