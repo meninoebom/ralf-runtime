@@ -1,0 +1,146 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Runtime } from "../src/engine/runtime.js";
+import { draw } from "../src/primitives/draw.js";
+import { SessionRecorder } from "../src/recording/session-recorder.js";
+import { attachRecorder, recordingRandom } from "../src/recording/attach.js";
+import { replaySession } from "../src/recording/replay.js";
+import type { ActMessage, QualityName, SceneConfig } from "../src/types.js";
+
+function makeScene(): SceneConfig {
+  return {
+    name: "recorder-test",
+    dancers: [{ id: "d1", input: { type: "mediapipe", port: 6448 } }],
+    readings: [
+      {
+        id: "burst",
+        mix: { velocity: 1.0 },
+        gate: { velocity: { above: 0.5 } },
+        intents: ["hit"],
+      },
+      {
+        id: "level",
+        mix: { velocity: 1.0 },
+        intents: [{ intent: "shape", mode: "continuous" }],
+      },
+    ],
+    intents: {
+      hit: [
+        { action: "trigger/kick", weight: 3 },
+        { action: "trigger/snare", weight: 2 },
+        { action: "trigger/clap", weight: 1 },
+      ],
+      shape: [{ action: "set/filter", weight: 1 }],
+    },
+    translator: { type: "osc", port: 12000 },
+    settings: { warmup_frames: 5 },
+  };
+}
+
+let dir: string;
+let path: string;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1_700_000_000_000);
+  dir = mkdtempSync(join(tmpdir(), "ralf-rec-"));
+  path = join(dir, "session.jsonl");
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function readLines(): string[] {
+  return readFileSync(path, "utf-8").split("\n").filter((l) => l !== "");
+}
+
+async function recordSession(ticks = 300) {
+  const scene = makeScene();
+  const recorder = new SessionRecorder(path);
+  const runtime = new Runtime(scene, recordingRandom(recorder));
+  const live: ActMessage[] = [];
+  attachRecorder(runtime, recorder, (msg) => live.push(msg));
+  recorder.start(scene, 30);
+
+  for (let i = 0; i < ticks; i++) {
+    vi.advanceTimersByTime(33);
+    const value = 50 + 50 * Math.sin(i / 7);
+    recorder.record({ kind: "quality", dancer: "d1", quality: "velocity", value });
+    runtime.updateQuality("d1", "velocity" as QualityName, value);
+    if (i === 40 || i === 200) {
+      recorder.record({ kind: "gesture", dancer: "d1", gesture: "clap" });
+      runtime.receiveGesture("d1", "clap");
+    }
+    if (i === 100) {
+      recorder.record({ kind: "translator_state", update: { tempo: 128 } });
+      runtime.updateTranslatorState({ tempo: 128 });
+    }
+    runtime.tick();
+  }
+  await recorder.close();
+  return live;
+}
+
+describe("session recorder", () => {
+  it("replays a recorded session to the same act messages", async () => {
+    const live = await recordSession();
+    const lines = readLines();
+
+    const replayed = replaySession(lines, (ms) => vi.setSystemTime(ms));
+
+    expect(live.length).toBeGreaterThan(1);
+    expect(lines.filter((l) => JSON.parse(l).kind === "draw").length).toBeGreaterThan(0);
+    expect(replayed).toEqual(live);
+  });
+
+  it("writes the header first, with the scene, and never lets t decrease", async () => {
+    await recordSession(60);
+    const entries = readLines().map((l) => JSON.parse(l));
+
+    expect(entries[0].kind).toBe("header");
+    expect(entries[0].version).toBe(1);
+    expect(entries[0].fps).toBe(30);
+    expect(entries[0].scene).toEqual(makeScene());
+
+    const times = entries.slice(1).map((e) => e.t as number);
+    for (let i = 1; i < times.length; i++) expect(times[i]).toBeGreaterThanOrEqual(times[i - 1]);
+  });
+
+  it("throws on replay when a draw line is missing", async () => {
+    await recordSession();
+    const lines = readLines();
+    const drawIndex = lines.findIndex((l) => JSON.parse(l).kind === "draw");
+    lines.splice(drawIndex, 1);
+
+    expect(() => replaySession(lines, (ms) => vi.setSystemTime(ms))).toThrow(/random number/);
+  });
+
+  it("stops recording after a write error without throwing", async () => {
+    vi.useRealTimers();
+    const recorder = new SessionRecorder(join(dir, "missing", "session.jsonl"));
+    recorder.start(makeScene(), 30);
+    await new Promise((r) => setImmediate(r));
+    expect(() => recorder.record({ kind: "tick", n: 1 })).not.toThrow();
+    await expect(recorder.close()).resolves.toBeUndefined();
+  });
+});
+
+describe("draw with an injected random source", () => {
+  const options = [
+    { action: "a", weight: 0 },
+    { action: "b", weight: 3 },
+    { action: "c", weight: 1 },
+  ];
+
+  it("picks the first positive-weight option when random is 0", () => {
+    expect(draw(options, false, () => 0)?.action).toBe("b");
+  });
+
+  it("picks the last option when random is just under 1", () => {
+    expect(draw(options, false, () => 0.999)?.action).toBe("c");
+  });
+});
