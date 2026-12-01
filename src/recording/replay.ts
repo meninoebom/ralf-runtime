@@ -46,6 +46,9 @@ export function replaySession(lines: string[]): ActMessage[] {
       case "scene":
         runtime.loadScene(event.scene);
         break;
+      case "scene_patch":
+        runtime.updateScene(event.patch);
+        break;
       case "tick":
         runtime.tick();
         break;

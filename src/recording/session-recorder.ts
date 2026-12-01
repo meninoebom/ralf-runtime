@@ -8,6 +8,7 @@ export type RecordedEvent =
   | { kind: "translator_state"; update: Partial<TranslatorState> }
   | { kind: "arc"; command: "hold" | "skip" | "reset" }
   | { kind: "scene"; scene: SceneConfig }
+  | { kind: "scene_patch"; patch: Partial<SceneConfig> }
   | { kind: "tick"; n: number }
   | { kind: "draw"; r: number }
   | { kind: "act"; address: string; args: (string | number)[] };

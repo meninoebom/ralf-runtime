@@ -145,8 +145,8 @@ async function main() {
   ws.setGetStateHandler(() => runtime.getState());
   ws.setTranslatorStateHandler(applyTranslatorState);
   ws.setUpdateSceneHandler((patch) => {
+    recorder?.record({ kind: "scene_patch", patch });
     runtime.updateScene(patch);
-    recordScene();
     log("scene", `Scene updated via WebSocket`);
   });
   ws.setSaveSceneHandler(async () => {

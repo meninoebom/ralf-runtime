@@ -91,6 +91,11 @@ async function recordSession(ticks = 300) {
       recorder.record({ kind: "translator_state", update: { tempo: 128 } });
       runtime.updateTranslatorState({ tempo: 128 });
     }
+    if (i === 150) {
+      const patch = { intents: { ...scene.intents, hit: [{ action: "trigger/rim", weight: 1 }] } };
+      recorder.record({ kind: "scene_patch", patch });
+      runtime.updateScene(patch);
+    }
     runtime.tick();
   }
   await recorder.close();
@@ -106,6 +111,7 @@ describe("session recorder", () => {
 
     expect(live.length).toBeGreaterThan(1);
     expect(lines.filter((l) => JSON.parse(l).kind === "draw").length).toBeGreaterThan(0);
+    expect(live.some((m) => m.address.endsWith("/rim"))).toBe(true);
     expect(replayed).toEqual(live);
   });
 
