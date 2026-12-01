@@ -137,12 +137,20 @@ describe("session recorder", () => {
     expect(() => replaySession(lines)).toThrow(/random number/);
   });
 
-  it("stops recording after a write error without throwing", async () => {
-    const recorder = new SessionRecorder(join(dir, "missing", "session.jsonl"));
+  it("creates the recording folder when it is missing", async () => {
+    const nested = join(dir, "missing", "session.jsonl");
+    const recorder = new SessionRecorder(nested);
     recorder.start(makeScene(), 30);
-    await new Promise((r) => setImmediate(r));
-    expect(() => recorder.record({ kind: "tick", n: 1 })).not.toThrow();
-    await expect(recorder.close()).resolves.toBeUndefined();
+    recorder.record({ kind: "tick", n: 1 });
+    await recorder.close();
+    expect(readFileSync(nested, "utf-8").split("\n").filter(Boolean)).toHaveLength(2);
+  });
+
+  it("refuses to start over an existing recording", async () => {
+    const first = new SessionRecorder(path);
+    first.start(makeScene(), 30);
+    await first.close();
+    expect(() => new SessionRecorder(path).start(makeScene(), 30)).toThrow(/EEXIST/);
   });
 });
 

@@ -235,7 +235,12 @@ async function main() {
   }
 
   if (recorder && recordFile) {
-    recorder.start(runtime.getScene(), 30);
+    try {
+      recorder.start(runtime.getScene(), 30);
+    } catch (err) {
+      log("error", `Refusing to start: cannot record to ${recordFile}: ${(err as Error).message}`);
+      process.exit(1);
+    }
     log("scene", `Recording session to: ${recordFile}`);
   }
   runtime.start(30);

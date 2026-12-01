@@ -1,4 +1,5 @@
-import { createWriteStream, type WriteStream } from "node:fs";
+import { createWriteStream, mkdirSync, openSync, type WriteStream } from "node:fs";
+import { dirname } from "node:path";
 import { log } from "../logging.js";
 import type { SceneConfig, TranslatorState } from "../types.js";
 
@@ -34,9 +35,11 @@ export class SessionRecorder {
   ) {}
 
   start(scene: SceneConfig, fps: number) {
+    mkdirSync(dirname(this.path), { recursive: true });
+    const fd = openSync(this.path, "wx");
     this.startedAtMs = this.now();
     this.lastMs = this.startedAtMs;
-    this.stream = createWriteStream(this.path, { flags: "a" });
+    this.stream = createWriteStream(this.path, { fd });
     this.stream.on("error", (err) => this.fail(err));
     const header: SessionHeader = {
       kind: "header",
