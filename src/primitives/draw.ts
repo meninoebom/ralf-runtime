@@ -12,7 +12,11 @@ import type { IntentOption } from "../types.js";
  *
  * Returns null if the pool is empty or all weights are zero.
  */
-export function draw(options: IntentOption[], deterministic = false): IntentOption | null {
+export function draw(
+  options: IntentOption[],
+  deterministic = false,
+  random: () => number = Math.random
+): IntentOption | null {
   if (options.length === 0) return null;
 
   const totalWeight = options.reduce((sum, opt) => sum + Math.max(0, opt.weight), 0);
@@ -29,7 +33,7 @@ export function draw(options: IntentOption[], deterministic = false): IntentOpti
     return best;
   }
 
-  let r = Math.random() * totalWeight;
+  let r = random() * totalWeight;
 
   for (const option of options) {
     if (option.weight <= 0) continue;

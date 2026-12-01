@@ -89,9 +89,12 @@ export class Runtime {
 
   private onAct: ActHandler | null = null;
   private onState: StateHandler | null = null;
+  private onTick: ((tick: number) => void) | null = null;
+  private readonly random: () => number;
 
-  constructor(scene: SceneConfig) {
+  constructor(scene: SceneConfig, random: () => number = Math.random) {
     this.scene = scene;
+    this.random = random;
     this.initDancers(scene);
     this.initArc(scene);
   }
@@ -102,6 +105,10 @@ export class Runtime {
 
   setStateHandler(handler: StateHandler) {
     this.onState = handler;
+  }
+
+  setTickHandler(handler: (tick: number) => void) {
+    this.onTick = handler;
   }
 
   /** Feed raw quality data from OSC input. */
@@ -151,6 +158,7 @@ export class Runtime {
   /** Advance one frame. Public so tests can drive the loop deterministically. */
   tick() {
     this._tick++;
+    this.onTick?.(this._tick);
     try {
     const settings = this.scene.settings;
     const stalenessFrames = settings?.staleness_frames ?? 90;
@@ -538,7 +546,7 @@ export class Runtime {
 
     if (pool.length === 0) return;
 
-    const chosen = draw(pool, deterministic);
+    const chosen = draw(pool, deterministic, this.random);
     if (!chosen) return;
 
     const msg = act(chosen, reading.value);
