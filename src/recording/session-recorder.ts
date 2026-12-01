@@ -24,6 +24,7 @@ export interface SessionHeader {
 export class SessionRecorder {
   private stream: WriteStream | null = null;
   private startedAtMs = 0;
+  private lastMs = 0;
   private failed = false;
 
   constructor(
@@ -33,6 +34,7 @@ export class SessionRecorder {
 
   start(scene: SceneConfig, fps: number) {
     this.startedAtMs = this.now();
+    this.lastMs = this.startedAtMs;
     this.stream = createWriteStream(this.path, { flags: "a" });
     this.stream.on("error", (err) => this.fail(err));
     const header: SessionHeader = {
@@ -47,7 +49,12 @@ export class SessionRecorder {
   }
 
   record(event: RecordedEvent) {
-    this.write({ t: this.now() - this.startedAtMs, ...event });
+    if (event.kind !== "draw" && event.kind !== "act") this.lastMs = this.now();
+    this.write({ t: this.lastMs - this.startedAtMs, ...event });
+  }
+
+  currentMs(): number {
+    return this.lastMs;
   }
 
   close(): Promise<void> {

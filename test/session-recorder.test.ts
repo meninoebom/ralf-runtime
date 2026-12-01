@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,10 +32,23 @@ function makeScene(): SceneConfig {
         { action: "trigger/snare", weight: 2 },
         { action: "trigger/clap", weight: 1 },
       ],
-      shape: [{ action: "set/filter", weight: 1 }],
+      shape: [
+        { action: "set/filter", weight: 2 },
+        { action: "set/lfo", weight: 1 },
+      ],
     },
     translator: { type: "osc", port: 12000 },
     settings: { warmup_frames: 5 },
+  };
+}
+
+function irregularClock(start: number) {
+  let t = start;
+  let seed = 12345;
+  return () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    t += [0, 1, 34][seed % 3];
+    return t;
   };
 }
 
@@ -43,14 +56,11 @@ let dir: string;
 let path: string;
 
 beforeEach(() => {
-  vi.useFakeTimers();
-  vi.setSystemTime(1_700_000_000_000);
   dir = mkdtempSync(join(tmpdir(), "ralf-rec-"));
   path = join(dir, "session.jsonl");
 });
 
 afterEach(() => {
-  vi.useRealTimers();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -60,18 +70,20 @@ function readLines(): string[] {
 
 async function recordSession(ticks = 300) {
   const scene = makeScene();
-  const recorder = new SessionRecorder(path);
-  const runtime = new Runtime(scene, recordingRandom(recorder));
+  const recorder = new SessionRecorder(path, irregularClock(1_700_000_000_000));
+  const runtime = new Runtime(scene, {
+    random: recordingRandom(recorder),
+    now: () => recorder.currentMs(),
+  });
   const live: ActMessage[] = [];
   attachRecorder(runtime, recorder, (msg) => live.push(msg));
   recorder.start(scene, 30);
 
   for (let i = 0; i < ticks; i++) {
-    vi.advanceTimersByTime(33);
     const value = 50 + 50 * Math.sin(i / 7);
     recorder.record({ kind: "quality", dancer: "d1", quality: "velocity", value });
     runtime.updateQuality("d1", "velocity" as QualityName, value);
-    if (i === 40 || i === 200) {
+    if (i % 37 === 5) {
       recorder.record({ kind: "gesture", dancer: "d1", gesture: "clap" });
       runtime.receiveGesture("d1", "clap");
     }
@@ -86,11 +98,11 @@ async function recordSession(ticks = 300) {
 }
 
 describe("session recorder", () => {
-  it("replays a recorded session to the same act messages", async () => {
+  it("replays a recorded session to the same act messages under an irregular clock", async () => {
     const live = await recordSession();
     const lines = readLines();
 
-    const replayed = replaySession(lines, (ms) => vi.setSystemTime(ms));
+    const replayed = replaySession(lines);
 
     expect(live.length).toBeGreaterThan(1);
     expect(lines.filter((l) => JSON.parse(l).kind === "draw").length).toBeGreaterThan(0);
@@ -116,11 +128,10 @@ describe("session recorder", () => {
     const drawIndex = lines.findIndex((l) => JSON.parse(l).kind === "draw");
     lines.splice(drawIndex, 1);
 
-    expect(() => replaySession(lines, (ms) => vi.setSystemTime(ms))).toThrow(/random number/);
+    expect(() => replaySession(lines)).toThrow(/random number/);
   });
 
   it("stops recording after a write error without throwing", async () => {
-    vi.useRealTimers();
     const recorder = new SessionRecorder(join(dir, "missing", "session.jsonl"));
     recorder.start(makeScene(), 30);
     await new Promise((r) => setImmediate(r));

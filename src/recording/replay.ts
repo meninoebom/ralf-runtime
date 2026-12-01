@@ -4,7 +4,7 @@ import type { RecordedEvent, SessionHeader } from "./session-recorder.js";
 
 type TimedEvent = RecordedEvent & { t: number };
 
-export function replaySession(lines: string[], setNow: (ms: number) => void): ActMessage[] {
+export function replaySession(lines: string[]): ActMessage[] {
   const entries = lines.filter((l) => l.trim() !== "").map((l) => JSON.parse(l));
   const header = entries[0] as SessionHeader | undefined;
   if (!header || header.kind !== "header") throw new Error("Recording does not start with a header line");
@@ -21,13 +21,13 @@ export function replaySession(lines: string[], setNow: (ms: number) => void): Ac
     return draws[nextDraw++];
   };
 
-  setNow(header.startedAtMs);
-  const runtime = new Runtime(header.scene, random);
+  let nowMs = header.startedAtMs;
+  const runtime = new Runtime(header.scene, { random, now: () => nowMs });
   const acts: ActMessage[] = [];
   runtime.setActHandler((msg) => acts.push(msg));
 
   for (const event of events) {
-    setNow(header.startedAtMs + event.t);
+    nowMs = header.startedAtMs + event.t;
     switch (event.kind) {
       case "quality":
         runtime.updateQuality(event.dancer, event.quality as QualityName, event.value);

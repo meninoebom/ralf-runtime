@@ -34,6 +34,11 @@ const ALL_QUALITIES: QualityName[] = [
 
 const VALID_QUALITIES = new Set<string>(ALL_QUALITIES);
 
+export interface RuntimeOptions {
+  random?: () => number;
+  now?: () => number;
+}
+
 export type ActHandler = (msg: ActMessage) => void;
 export type StateHandler = (state: RuntimeState) => void;
 
@@ -91,10 +96,12 @@ export class Runtime {
   private onState: StateHandler | null = null;
   private onTick: ((tick: number) => void) | null = null;
   private readonly random: () => number;
+  private readonly now: () => number;
 
-  constructor(scene: SceneConfig, random: () => number = Math.random) {
+  constructor(scene: SceneConfig, options: RuntimeOptions = {}) {
     this.scene = scene;
-    this.random = random;
+    this.random = options.random ?? Math.random;
+    this.now = options.now ?? Date.now;
     this.initDancers(scene);
     this.initArc(scene);
   }
@@ -124,7 +131,7 @@ export class Runtime {
     // real sensor data); only an explicit `settings.smoothing: false` disables it.
     let value = sense.update(quality, raw);
     if (smoother && (this.scene.settings?.smoothing ?? true)) {
-      value = smoother.filter(quality, value);
+      value = smoother.filter(quality, value, this.now() / 1000);
     }
     dancer.qualities[quality] = value;
 
@@ -136,7 +143,7 @@ export class Runtime {
 
   /** Feed a gesture event from OSC input. */
   receiveGesture(dancerId: string, gesture: string) {
-    const now = Date.now();
+    const now = this.now();
     const recognizer = this.recognizers.get(dancerId);
     if (!recognizer) return;
 

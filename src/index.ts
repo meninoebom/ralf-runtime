@@ -93,7 +93,9 @@ async function main() {
 
   const recordFile = process.env.RALF_RECORD_FILE;
   const recorder = recordFile ? new SessionRecorder(recordFile) : null;
-  const runtime = recorder ? new Runtime(scene, recordingRandom(recorder)) : new Runtime(scene);
+  const runtime = recorder
+    ? new Runtime(scene, { random: recordingRandom(recorder), now: () => recorder.currentMs() })
+    : new Runtime(scene);
   const recordScene = () => recorder?.record({ kind: "scene", scene: runtime.getScene() });
 
   // OSC transport
