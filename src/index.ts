@@ -38,7 +38,12 @@ async function main() {
   const scenes = await listScenes();
 
   if (scenes.length > 0) {
-    scene = await loadScene(scenes[0]);
+    const requested = process.env.RALF_SCENE;
+    if (requested && !scenes.includes(requested)) {
+      log("error", `Refusing to start: RALF_SCENE "${requested}" is not one of: ${scenes.join(", ")}`);
+      process.exit(1);
+    }
+    scene = await loadScene(requested ?? scenes[0]);
     log("scene", `Loaded scene: ${scene.name}`);
 
     // Load manifest based on translator type
