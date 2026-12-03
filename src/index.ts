@@ -6,7 +6,9 @@ import { WsServer } from "./transport/ws-server.js";
 import { loadScene, listScenes, saveScene } from "./scenes/loader.js";
 import { assertSceneValid, SceneValidationError, type ValidationError } from "./scenes/validator.js";
 import { log, setLogFile } from "./logging.js";
-import type { SceneConfig, QualityName, TranslatorManifest } from "./types.js";
+import { SessionRecorder } from "./recording/session-recorder.js";
+import { attachRecorder, recordingRandom } from "./recording/attach.js";
+import type { ActMessage, SceneConfig, QualityName, TranslatorManifest, TranslatorState } from "./types.js";
 
 const OSC_IN_PORT = parseInt(process.env.RALF_OSC_IN_PORT ?? "6449", 10);
 const OSC_OUT_PORT = parseInt(process.env.RALF_OSC_OUT_PORT ?? "12000", 10);
@@ -36,7 +38,12 @@ async function main() {
   const scenes = await listScenes();
 
   if (scenes.length > 0) {
-    scene = await loadScene(scenes[0]);
+    const requested = process.env.RALF_SCENE;
+    if (requested && !scenes.includes(requested)) {
+      log("error", `Refusing to start: RALF_SCENE "${requested}" is not one of: ${scenes.join(", ")}`);
+      process.exit(1);
+    }
+    scene = await loadScene(requested ?? scenes[0]);
     log("scene", `Loaded scene: ${scene.name}`);
 
     // Load manifest based on translator type
@@ -89,26 +96,37 @@ async function main() {
     log("scene", "No scenes found, using default");
   }
 
-  const runtime = new Runtime(scene);
+  const recordFile = process.env.RALF_RECORD_FILE;
+  const recorder = recordFile ? new SessionRecorder(recordFile) : null;
+  const runtime = recorder
+    ? new Runtime(scene, { random: recordingRandom(recorder), now: () => recorder.currentMs() })
+    : new Runtime(scene);
+  const recordScene = () => recorder?.record({ kind: "scene", scene: runtime.getScene() });
 
   // OSC transport
   const osc = new OscServer(OSC_IN_PORT, OSC_OUT_PORT);
   osc.setQualityHandler((dancerId, quality, value) => {
+    recorder?.record({ kind: "quality", dancer: dancerId, quality, value });
     runtime.updateQuality(dancerId, quality as QualityName, value);
   });
   osc.setGestureHandler((dancerId, gesture) => {
+    recorder?.record({ kind: "gesture", dancer: dancerId, gesture });
     runtime.receiveGesture(dancerId, gesture);
   });
+  const applyTranslatorState = (update: Partial<TranslatorState>) => {
+    recorder?.record({ kind: "translator_state", update });
+    runtime.updateTranslatorState(update);
+  };
   osc.setStateHandler((key, value) => {
     switch (key) {
       case "tempo":
-        runtime.updateTranslatorState({ tempo: value });
+        applyTranslatorState({ tempo: value });
         break;
       case "playing":
-        runtime.updateTranslatorState({ playing: value !== 0 });
+        applyTranslatorState({ playing: value !== 0 });
         break;
       case "scene":
-        runtime.updateTranslatorState({ scene: value });
+        applyTranslatorState({ scene: value });
         break;
     }
   });
@@ -125,14 +143,14 @@ async function main() {
     const gate = assertSceneValid(newScene, manifest ?? undefined);
     logSceneWarnings(gate.warnings);
     runtime.loadScene(gate.scene);
+    recordScene();
     runtime.start();
     log("scene", `Scene loaded via WebSocket: ${gate.scene.name}`);
   });
   ws.setGetStateHandler(() => runtime.getState());
-  ws.setTranslatorStateHandler((update) => {
-    runtime.updateTranslatorState(update);
-  });
+  ws.setTranslatorStateHandler(applyTranslatorState);
   ws.setUpdateSceneHandler((patch) => {
+    recorder?.record({ kind: "scene_patch", patch });
     runtime.updateScene(patch);
     log("scene", `Scene updated via WebSocket`);
   });
@@ -148,6 +166,7 @@ async function main() {
     const gate = assertSceneValid(reloaded, manifest ?? undefined);
     logSceneWarnings(gate.warnings);
     runtime.loadScene(gate.scene);
+    recordScene();
     log("scene", `Scene reloaded from disk: ${name}`);
     return gate.scene;
   });
@@ -157,6 +176,7 @@ async function main() {
       log("arc", `arc/${command} ignored — scene has no arc`);
       return;
     }
+    recorder?.record({ kind: "arc", command });
     if (command === "hold") runtime.arcHold();
     else if (command === "skip") runtime.arcSkip();
     else if (command === "reset") runtime.arcReset();
@@ -172,6 +192,7 @@ async function main() {
     const clone = { ...current, name };
     await saveScene(clone, manifest);
     runtime.loadScene(clone);
+    recordScene();
     log("scene", `Scene saved as: ${name}`);
   });
 
@@ -180,16 +201,19 @@ async function main() {
     const gate = assertSceneValid(loaded, manifest ?? undefined);
     logSceneWarnings(gate.warnings);
     runtime.loadScene(gate.scene);
+    recordScene();
     log("scene", `Switched to scene: ${name}`);
     return gate.scene;
   });
 
   // Wire outputs
-  runtime.setActHandler((msg) => {
+  const handleAct = (msg: ActMessage) => {
     osc.send(msg);
     ws.broadcastAct(msg);
     log("act", msg.address, { args: msg.args });
-  });
+  };
+  if (recorder) attachRecorder(runtime, recorder, handleAct);
+  else runtime.setActHandler(handleAct);
 
   // Broadcast state to WebSocket clients at ~10fps (not every tick)
   let frameCount = 0;
@@ -215,6 +239,15 @@ async function main() {
     process.exit(1);
   }
 
+  if (recorder && recordFile) {
+    try {
+      recorder.start(runtime.getScene(), 30);
+    } catch (err) {
+      log("error", `Refusing to start: cannot record to ${recordFile}: ${(err as Error).message}`);
+      process.exit(1);
+    }
+    log("scene", `Recording session to: ${recordFile}`);
+  }
   runtime.start(30);
 
   // HTTP server for console static files
@@ -264,11 +297,12 @@ async function main() {
 `);
 
   // Graceful shutdown
-  const shutdown = (code: number) => {
+  const shutdown = async (code: number) => {
     log("scene", "Shutting down...");
     runtime.stop();
     osc.stop();
     ws.stop();
+    await recorder?.close();
     process.exit(code);
   };
 

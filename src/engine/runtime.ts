@@ -34,6 +34,11 @@ const ALL_QUALITIES: QualityName[] = [
 
 const VALID_QUALITIES = new Set<string>(ALL_QUALITIES);
 
+export interface RuntimeOptions {
+  random?: () => number;
+  now?: () => number;
+}
+
 export type ActHandler = (msg: ActMessage) => void;
 export type StateHandler = (state: RuntimeState) => void;
 
@@ -89,9 +94,14 @@ export class Runtime {
 
   private onAct: ActHandler | null = null;
   private onState: StateHandler | null = null;
+  private onTick: ((tick: number) => void) | null = null;
+  private readonly random: () => number;
+  private readonly now: () => number;
 
-  constructor(scene: SceneConfig) {
+  constructor(scene: SceneConfig, options: RuntimeOptions = {}) {
     this.scene = scene;
+    this.random = options.random ?? Math.random;
+    this.now = options.now ?? Date.now;
     this.initDancers(scene);
     this.initArc(scene);
   }
@@ -102,6 +112,10 @@ export class Runtime {
 
   setStateHandler(handler: StateHandler) {
     this.onState = handler;
+  }
+
+  setTickHandler(handler: (tick: number) => void) {
+    this.onTick = handler;
   }
 
   /** Feed raw quality data from OSC input. */
@@ -117,7 +131,7 @@ export class Runtime {
     // real sensor data); only an explicit `settings.smoothing: false` disables it.
     let value = sense.update(quality, raw);
     if (smoother && (this.scene.settings?.smoothing ?? true)) {
-      value = smoother.filter(quality, value);
+      value = smoother.filter(quality, value, this.now() / 1000);
     }
     dancer.qualities[quality] = value;
 
@@ -129,7 +143,7 @@ export class Runtime {
 
   /** Feed a gesture event from OSC input. */
   receiveGesture(dancerId: string, gesture: string) {
-    const now = Date.now();
+    const now = this.now();
     const recognizer = this.recognizers.get(dancerId);
     if (!recognizer) return;
 
@@ -151,6 +165,7 @@ export class Runtime {
   /** Advance one frame. Public so tests can drive the loop deterministically. */
   tick() {
     this._tick++;
+    this.onTick?.(this._tick);
     try {
     const settings = this.scene.settings;
     const stalenessFrames = settings?.staleness_frames ?? 90;
@@ -538,7 +553,7 @@ export class Runtime {
 
     if (pool.length === 0) return;
 
-    const chosen = draw(pool, deterministic);
+    const chosen = draw(pool, deterministic, this.random);
     if (!chosen) return;
 
     const msg = act(chosen, reading.value);

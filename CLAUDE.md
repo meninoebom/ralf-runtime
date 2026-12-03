@@ -10,8 +10,10 @@ See `../docs/architecture-v2-proposal.md` for the full system architecture and v
 src/
 ├── types.ts              # All shared types (SceneConfig, ReadingValue, ActMessage, etc.)
 ├── index.ts              # Entry point — wires OSC, WebSocket, and Runtime together
+├── logging.ts            # Tuning-legible log lines
 ├── engine/
 │   ├── runtime.ts        # The tick loop: evaluates readings, resolves intents with edge detection
+│   ├── arc.ts            # ArcEngine: phase progression (timed/conditional exits, engagement, hold/loop)
 │   └── relational.ts     # Cross-dancer qualities: synchrony, contrast, aggregate_energy
 ├── primitives/
 │   ├── adaptive-range.ts # Self-calibrating 0-1 normalizer (ported from States of Being)
@@ -29,12 +31,16 @@ src/
 │   └── ws-server.ts      # WebSocket for Performance Console (state broadcast + commands)
 ├── scenes/
 │   ├── loader.ts         # Load/save/list JSON scene configs from scenes/ directory
-│   └── validator.ts      # Validate scene config on load (quality names, intent refs, gates)
+│   ├── scene-schema.ts   # zod structural schema (unknown -> SceneConfig, strict keys)
+│   └── validator.ts      # Semantic validation + assertSceneValid, the single load gate
+├── recording/            # Session recorder and replay (JSON Lines)
 console/
 └── index.html            # Performance Console — live dashboard + scene editor (served on :3300)
 translators/
 └── tonejs/               # Reference translator: consumes /ralf/act/* over WS (:3200), plays via Tone.js
 ```
+
+`src/recording/` records a live session (inputs, tick boundaries, random draws, acts, scene changes) to a JSON Lines file when `RALF_RECORD_FILE` is set, and `replaySession` feeds it back through a fresh `Runtime` to reproduce the same acts. Recordings are gitignored under `recordings/`.
 
 Translators are separate processes speaking the act-message protocol; any runtime that implements the protocol can be a translator (sound-engine and max4live are richer examples). The tonejs reference implementation lives here (folded in from the retired ralf-translators repo, July 2026) so the protocol always ships with a working consumer.
 
@@ -77,7 +83,7 @@ Gates use two thresholds: enter active at `threshold + band`, exit at `threshold
 If no quality update arrives for a dancer for 90 frames (3 seconds), decay values toward 0 at 0.02/frame. Prevents disconnected dancers from leaving system stuck.
 
 ### Trajectory
-Optional gate on readings that filters by direction of change. Computed as windowed linear regression slope over the reading's recent values. Config: `trajectory: { window: 10, above: 0.1 }` means "only activate when value is building (slope > 0.1)". `below: -0.1` detects releasing. Slope is exposed in state broadcasts (`reading.slope`) and shown in the console dashboard with ↑/↓/→ arrows. 90 tests cover trajectory gating.
+Optional gate on readings that filters by direction of change. Computed as windowed linear regression slope over the reading's recent values. Config: `trajectory: { window: 10, above: 0.1 }` means "only activate when value is building (slope > 0.1)". `below: -0.1` detects releasing. Slope is exposed in state broadcasts (`reading.slope`) and shown in the console dashboard with ↑/↓/→ arrows.
 
 ### Relational qualities (crowd mode)
 When >1 non-virtual dancer is active, the runtime auto-creates a `_crowd` virtual dancer with these relational qualities:
@@ -92,6 +98,9 @@ When >1 non-virtual dancer is active, the runtime auto-creates a `_crowd` virtua
 - **aggregate_energy** (0..1): `min` velocity across dancers (shared floor — one dancer cannot raise it alone).
 
 Scene readings can target `_crowd` like any dancer. The `_crowd` dancer is deleted when ≤1 real dancer remains. Relational computation happens after staleness decay but before readings evaluation.
+
+### Scene load gate
+Every path that loads a scene (startup and each WS scene-swap handler) goes through `assertSceneValid`, which throws `SceneValidationError` on any error-severity finding. A rejected scene leaves the running scene untouched and the WS handler reports `{type:"error"}`, never `sceneLoaded`. New validation checks plug into that gate; do not enforce a verdict at call sites. The zod schema stays faithful to `types.ts`: migrate stale scene data, delete dead fields, never widen the schema to accept them.
 
 ### Learning mode
 Intent pools support `"deterministic": true` — highest weight always wins. For rehearsal. Switch to stochastic for performance.
@@ -118,6 +127,8 @@ An optional `arc` block turns a timeless scene into one with a journey: an order
 
 **Phase broadcast.** On every phase change the runtime emits `/ralf/act/trigger/set_phase` with args `[phaseId, phaseIndex]`, and includes `ArcState` (`phaseId`, `phaseIndex`, `totalPhases`, `progress`, `engagement`, `held`, `complete`, `elapsed`, `effectiveDuration`) in the WS state broadcast (omitted for arc-less scenes). The tonejs reference translator logs `set_phase` and shows the current phase.
 
+**Two-pass tick.** `computeReadingValue` (pass 1, all values) runs, then `updateArc`, then `applyReadingIntents` (pass 2). Pass 1 must read nothing pass 2 writes; that is what keeps arc-less output identical. Fold any new reason a reading can be "off" into `effectiveActive` so it reuses the edge machinery. `set_phase` args are `[phaseId, phaseIndex]`, not `[readingValue, ...]`: translators must intercept it before generic trigger dispatch.
+
 **Console commands** (over the WS channel, server-authoritative): `arc/hold` toggles HOLD (pins the phase, suppressing both timed and conditional exits), `arc/skip` advances immediately (reason `manual`), `arc/reset` returns to phase 0 (and re-broadcasts `set_phase`). All are safe no-ops on an arc-less scene.
 
 ## Development Workflow
@@ -133,6 +144,7 @@ Use judgment to plan appropriately for the task:
 - Run quality checks before committing: `bun run typecheck && bun test`
 - Keep commits focused — one logical change per commit.
 - Tests use `runtime.tick()` for deterministic frame evaluation — never `setTimeout`.
+- Timer assertions must tolerate one frame (summing dt=0.1 ten times is below 1.0 in float): use `toBeCloseTo(x, 0)` or a frame range, never an exact boundary.
 
 ## Commands
 
@@ -170,9 +182,8 @@ Unknown quality names are silently ignored.
 
 ## Build Status
 
-Phases 2-10 complete (90 tests). See `docs/build-status.md` for detailed phase history.
-
-**Next:** First real rehearsal with dancer — iterate on scene design with sustained movement data.
+<!-- NEEDS REVIEW: this section is a status page (phase history lives in docs/build-status.md, which stops at Phase 10 and cites 90 tests; the suite is now 231). Delete both if "next: first rehearsal" is no longer the plan. -->
+Phase history: `docs/build-status.md`. **Next:** first real rehearsal with dancer.
 
 ## After Completing Work
 
